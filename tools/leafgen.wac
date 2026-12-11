@@ -1,0 +1,69 @@
+// wac run --allow-read --allow-write tools/leafgen.wac <dual.weights> <seed> <out> [positions]
+// Follow v10's ordinary top-three one-piece search. Label its three candidates with the frozen 3:2 teacher.
+// Store all one-piece replies so a new leaf head can change which reply wins each max during fitting.
+
+import { Sys } from "std";
+import { Buf } from "core";
+import { Device, Tensor, loadWeights } from "tensor";
+import { Board, PIECE_COUNT } from "../src/board.wac";
+import { Pieces, argmax } from "../src/game.wac";
+import { deepLook, finalScoresOf } from "../src/selfplay.wac";
+import { ValueNet, ValueConfig } from "../src/value.wac";
+import { parseInt } from "../src/text.wac";
+
+// One group per possible piece. A terminal branch has one constant value and a zero derivative.
+f32 replies(Device d, ValueNet net, Board c, i32 piece, Buf out) {
+  Board[] bs = c.finished ? Board[]() : c.choices(piece);
+  if (bs.len() == 0) {
+    out.pushU32(1 as u32);
+    out.pushU32(f32.toBits(c.score as~ f32));
+    for (i32 j = 0; j < net.config.hidden; j++) { out.pushU32(0 as u32); }
+    return c.score as~ f32;
+  }
+  out.pushU32(bs.len() as@ u32);
+  Tensor h = d.tidy(() => net.features(d, bs));
+  f32[] x = h.valuesNow();
+  h.dispose();
+  f32[] scores = finalScoresOf(d, net, bs, 1);
+  for (i32 i = 0; i < bs.len(); i++) {
+    out.pushU32(f32.toBits(scores[i]));
+    for (i32 j = 0; j < net.config.hidden; j++) {
+      out.pushU32(f32.toBits(bs[i].finished ? 0.0 : x[i * net.config.hidden + j]));
+    }
+  }
+  return scores[argmax(scores)];
+}
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 3 || a.len() > 4) { sys.log("leafgen: <dual.weights> <seed> <out> [positions]"); return 1; }
+  Device d = Device.cpu();
+  ValueNet net = ValueNet.create(d, ValueConfig.dual());
+  auto loaded = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
+  if (loaded.isErr()) { sys.log(loaded.err()!); return 1; }
+  Pieces rng = Pieces.seeded(parseInt(a[1]));
+  Board b = Board.empty(130);
+  Buf out = Buf.create();
+  i32 limit = a.len() == 4 ? parseInt(a[3]) : 2500;
+  if (limit < 1) { sys.log("leafgen: positions must be positive"); return 1; }
+  for (i32 t = 0; !b.finished && t < limit; t++) {
+    Board[] cs = b.choices(rng.next());
+    if (cs.len() < 3) { break; }
+    f32[] root = finalScoresOf(d, net, cs, 0);
+    f32[] targets = deepLook(d, net, cs, 3, 2);
+    f32[] values = f32[].filled(cs.len(), -1.0e30);
+    for (i32 i = 0; i < 3; i++) {
+      i32 k = argmax(root);
+      root[k] = -1.0e30;
+      out.pushU32(f32.toBits(targets[k]));
+      f64 total = 0.0;
+      for (i32 p = 0; p < PIECE_COUNT; p++) { total += replies(d, net, cs[k], p, out) as f64; }
+      values[k] = (total / (PIECE_COUNT as f64)) as~ f32;
+    }
+    b = cs[argmax(values)];
+  }
+  auto saved = await sys.writeFile(a[2], out.bytes());
+  if (saved.isErr()) { sys.log(saved.err()!); return 1; }
+  sys.log("\{a[1]} \{b.score}");
+  return 0;
+}

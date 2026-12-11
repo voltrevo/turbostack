@@ -1,0 +1,122 @@
+// A Gauss-Newton step through the one-piece search. Only the last layer's leaf column moves.
+// At a max, differentiate the winning reply. At the chance node, average over the seven pieces.
+// Recompute the winners after each step, including replies the old model would never have played.
+
+import { PIECE_COUNT } from "./board.wac";
+import { cholesky, solve } from "./cholesky.wac";
+
+/** A candidate's local model in points: base + gradient · delta. */
+export struct Estimate {
+  f64 base;
+  f64[] gradient;
+
+  f64 value(this, f64[] delta) {
+    f64 v = this.base;
+    for (i32 j = 0; j < delta.len(); j++) { v += this.gradient[j] * delta[j]; }
+    return v;
+  }
+}
+
+/**
+ * One game's little-endian float32 words. Three candidates per move in greedy order. Per candidate,
+ * the teacher score, then seven groups, each a u32 count followed by that many [leaf score, features...].
+ * The counts are reinterpreted, so the rest of the file stays flat across training passes.
+ */
+export struct LeafGame {
+  f32[] data;
+  i32 at;
+
+  LeafGame decode(u8[] b) {
+    if (b.len() % 4 != 0) { return LeafGame(f32[](), 0); }
+    f32[] data = f32[].filled(b.len() / 4, 0.0);
+    for (i32 i = 0; i < b.len(); i += 4) {
+      i32 word = (b[i] as i32) | ((b[i + 1] as i32) << 8) | ((b[i + 2] as i32) << 16) | ((b[i + 3] as i32) << 24);
+      data[i / 4] = f32.fromBits(word as@ u32);
+    }
+    return LeafGame(data, 0);
+  }
+
+  bool valid(this, i32 width) {
+    i32 i = 0;
+    i32 candidates = 0;
+    while (i < this.data.len()) {
+      i++;
+      for (i32 p = 0; p < PIECE_COUNT; p++) {
+        if (i >= this.data.len()) { return false; }
+        i32 n = f32.toBits(this.data[i]) as@ i32;
+        i++;
+        if (n < 1 || n > (this.data.len() - i) / (width + 1)) { return false; }
+        i += n * (width + 1);
+      }
+      candidates++;
+    }
+    return candidates > 0 && candidates % 3 == 0;
+  }
+
+  f64 target(this) {
+    f64 y = this.data[this.at] as f64;
+    this.at++;
+    return y;
+  }
+
+  Estimate search(this, f64[] delta) {
+    f64[] g = f64[].filled(delta.len(), 0.0);
+    f64 base = 0.0;
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      i32 n = f32.toBits(this.data[this.at]) as@ i32;
+      this.at++;
+      i32 winner = this.at;
+      f64 best = -1.0e30;
+      for (i32 i = 0; i < n; i++) {
+        f64 v = this.data[this.at] as f64;
+        for (i32 j = 0; j < delta.len(); j++) { v += delta[j] * (this.data[this.at + 1 + j] as f64); }
+        if (v > best) { best = v; winner = this.at; }
+        this.at += delta.len() + 1;
+      }
+      base += this.data[winner] as f64;
+      for (i32 j = 0; j < g.len(); j++) { g[j] += this.data[winner + 1 + j] as f64; }
+    }
+    for (i32 j = 0; j < g.len(); j++) { g[j] = g[j] / (PIECE_COUNT as f64); }
+    return Estimate(base / (PIECE_COUNT as f64), g);
+  }
+}
+
+/**
+ * Solve for a correction to the original weights, in points. Subtracting (1 - sqrt(alpha)) times
+ * the group mean from both design and target gives squared centered errors plus alpha times the
+ * squared common error per candidate. alpha = 1 recovers ordinary absolute-value regression.
+ */
+export f64[] update(LeafGame[] games, f64[] delta, f64 alpha) {
+  i32 width = delta.len();
+  f64[][] a = f64[][].defaulted(width);
+  f64[] b = f64[].filled(width, 0.0);
+  for (i32 j = 0; j < width; j++) {
+    a[j] = f64[].filled(width, 0.0);
+    a[j][j] = 1.0; // Unit ridge on the correction, keeping the normal matrix positive definite.
+  }
+  f64 scale = (1.0 - alpha.sqrt()) / 3.0;
+  for (LeafGame game in games) {
+    game.at = 0;
+    while (game.at < game.data.len()) {
+      f64[][] x = f64[][].defaulted(3);
+      f64[] y = f64[].filled(3, 0.0);
+      for (i32 i = 0; i < 3; i++) {
+        f64 target = game.target();
+        Estimate e = game.search(delta);
+        x[i] = e.gradient;
+        y[i] = target - e.base;
+      }
+      f64 mean = scale * (y[0] + y[1] + y[2]);
+      for (i32 j = 0; j < width; j++) {
+        f64 shift = scale * (x[0][j] + x[1][j] + x[2][j]);
+        for (i32 i = 0; i < 3; i++) {
+          x[i][j] -= shift;
+          f64 v = x[i][j];
+          b[j] += v * (y[i] - mean);
+          for (i32 k = 0; k <= j; k++) { a[j][k] += v * x[i][k]; }
+        }
+      }
+    }
+  }
+  return solve(cholesky(a), b);
+}

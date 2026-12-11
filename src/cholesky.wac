@@ -1,0 +1,36 @@
+/** The lower-triangular L with L·Lᵀ = a, for a symmetric positive definite a. */
+export f64[][] cholesky(f64[][] a) {
+  i32 n = a.len();
+  f64[][] l = f64[][].defaulted(n);
+  for (i32 i = 0; i < n; i++) { l[i] = f64[].filled(n, 0.0); }
+  for (i32 i = 0; i < n; i++) {
+    for (i32 j = 0; j <= i; j++) {
+      f64 s = a[i][j];
+      for (i32 k = 0; k < j; k++) { s -= l[i][k] * l[j][k]; }
+      if (i == j) {
+        l[i][i] = (s > 1.0e-12 ? s : 1.0e-12).sqrt();
+      } else {
+        l[i][j] = s / l[j][j];
+      }
+    }
+  }
+  return l;
+}
+
+/** x with L·Lᵀ·x = b. */
+export f64[] solve(f64[][] l, f64[] b) {
+  i32 n = b.len();
+  f64[] y = f64[].filled(n, 0.0);
+  for (i32 i = 0; i < n; i++) {
+    f64 s = b[i];
+    for (i32 k = 0; k < i; k++) { s -= l[i][k] * y[k]; }
+    y[i] = s / l[i][i];
+  }
+  f64[] x = f64[].filled(n, 0.0);
+  for (i32 i = n - 1; i >= 0; i--) {
+    f64 s = y[i];
+    for (i32 k = i + 1; k < n; k++) { s -= l[k][i] * x[k]; }
+    x[i] = s / l[i][i];
+  }
+  return x;
+}
