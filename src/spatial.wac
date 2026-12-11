@@ -1,0 +1,52 @@
+// A learned correction in points for a reply selected by the frozen v10 leaf head.
+// All nonterminal boards fit in the bottom 15 rows. The other two planes encode the horizon.
+
+import { Device, Padding, Tensor, Variable } from "tensor";
+import { Board } from "./board.wac";
+
+export struct Spatial {
+  Variable[] params;
+
+  Spatial create(Device d) {
+    Variable[] p = Variable[].filled(22, d.variable(d.zeros([1]), "unused"));
+    for (i32 i = 0; i < 11; i++) {
+      i32[] shape = i < 9 ? [3, 3, i == 0 ? 3 : 16, 16] : (i == 9 ? [2400, 32] : [32, 1]);
+      p[2 * i] = d.variable(d.zeros(shape), "kernel");
+      p[2 * i + 1] = d.variable(d.zeros([shape[shape.len() - 1]]), "bias");
+    }
+    return Spatial(p);
+  }
+
+  Tensor conv(this, Tensor x, i32 layer) {
+    return x.conv2d(this.params[2 * layer], [1, 1], Padding.Same, [1, 1]).add(this.params[2 * layer + 1]);
+  }
+
+  Tensor forward(this, Device d, Board[] boards) {
+    f32[] x = f32[].filled(boards.len() * 450, 0.0);
+    for (i32 k = 0; k < boards.len(); k++) {
+      Board b = boards[k];
+      i32 n = b.linesRemaining();
+      for (i32 i = 0; i < 150; i++) {
+        i32 at = 450 * k + 3 * i;
+        x[at] = b.get(5 + i / 10, i % 10) ? 1.0 : 0.0;
+        x[at + 1] = (n as~ f32) / 130.0;
+        x[at + 2] = ((n < 10 ? n : 10) as~ f32) / 10.0;
+      }
+    }
+    Tensor h = this.conv(d.tensor(x, [boards.len(), 15, 10, 3]), 0).relu();
+    for (i32 i = 1; i <= 7; i += 2) {
+      h = h.add(this.conv(this.conv(h, i).relu(), i + 1)).relu();
+    }
+    Tensor flat = h.reshape([boards.len(), 2400]);
+    Tensor hidden = flat.matmul(this.params[18]).add(this.params[19]).relu();
+    return hidden.matmul(this.params[20]).add(this.params[21]);
+  }
+
+  f32[] corrections(this, Device d, Board[] boards) {
+    Tensor t = d.tidy(() => this.forward(d, boards));
+    f32[] v = t.valuesNow();
+    t.dispose();
+    for (i32 i = 0; i < v.len(); i++) { v[i] = boards[i].finished ? 0.0 : 100.0 * v[i]; }
+    return v;
+  }
+}
