@@ -58,3 +58,17 @@ export f32[] lookahead(Board[] choices, f32[] v, i32 look, fn<f32[](Board[])> fi
   }
   return out;
 }
+
+/**
+ * How many root candidates to compare when only scores within 'margin' points of the best are competitive.
+ * With one survivor a player can take the argmax directly. A caller needing actual lookahead values (the coach)
+ * must still search. Equal scores at the boundary count, subject to the usual stable top-k cutoff.
+ */
+export i32 shortlistSize(f32[] scores, i32 k, f32 margin) {
+  if (scores.len() == 0) { return 0; }
+  f32 best = scores[0];
+  for (f32 x in scores) { if (x > best) { best = x; } }
+  i32 n = 0;
+  for (f32 x in scores) { if (best - x <= margin) { n++; } }
+  return n < k ? n : k;
+}

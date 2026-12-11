@@ -1,6 +1,6 @@
 // Play games with a model and report how it scores — the one number this project is measured by.
 //
-//     wac run --allow-read tools/evaluate.wac [--metal] legacy|small|standard|large|dual|dual1 <weights> <from> <to> [lookahead]
+//     wac run --allow-read tools/evaluate.wac [--metal] legacy|small|standard|large|dual|dual1 <weights> <from> <to> [lookahead] [margin]
 //
 // With `lookahead` k, the player — either model — looks one piece further for its k best placements: each is valued as
 // what it scores plus the mean, over the seven pieces that could come next, of the best that piece then allows. A
@@ -10,6 +10,9 @@
 // candidates by the first and values the boards a piece deeper by the second. `dual1` plays by the second throughout; `dual0` by the first throughout, lookahead included.
 // For `dual`, lookahead `k:k2` looks two pieces ahead (`deepLook`): its k best placements, each valued by the one-piece
 // player with k2 candidates for every piece that could come next.
+//
+// For CPU one-piece search, an optional nonnegative margin in points narrows the shortlist to placements within
+// that margin of the leading root score. One remaining placement wins without searching. See docs/policy.md.
 //
 // Plays the games of seeds `from` to `to` (mulberry32 piece sequences, 130 lines each, greedy), printing one line a
 // game — `<seed> <score> <positions> <lines> <tetrises>`, as `turbostack-compare`'s `baseline.ts` does — and then the
@@ -23,7 +26,7 @@ import { Sys } from "std";
 import { Device, Tensor, loadWeights } from "tensor";
 import { chooseDevice } from "../src/devices.wac";
 import { Board } from "../src/board.wac";
-import { lookahead } from "../src/lookahead.wac";
+import { lookahead, shortlistSize } from "../src/lookahead.wac";
 import { Evaluator, GameResult, Pieces, play } from "../src/game.wac";
 import { LegacyScoreModel } from "../src/legacy.wac";
 
@@ -44,6 +47,11 @@ export async i32 main(Sys sys) {
   string[] lookArg = args.len() > 4 ? splitOn(args[4], 58 as u8) : ["0"];
   i32 look = parseInt(lookArg[0]);
   i32 look2 = lookArg.len() > 1 ? parseInt(lookArg[1]) : 0;
+  i32 margin = args.len() > 5 ? parseInt(args[5]) : -1;
+  if (args.len() > 5 && (chosen.ok()!.gpu || look < 1 || look2 != 0 || margin < 0)) {
+    sys.log("evaluate: margin requires CPU one-piece search and a nonnegative number of points");
+    return 1;
+  }
   // The two-piece player, for `dual` with `k:k2`.
   if (chosen.ok()!.gpu) {
     if (args[0] == "legacy" || look2 != 0) {
@@ -98,11 +106,18 @@ export async i32 main(Sys sys) {
     deeper = (Board[] bs) => finalScoresOf(d, net, bs, second);
     deep = (Board[] bs) => deepLook(d, net, bs, look, look2);
   }
+  i32[] counts = [0, 0]; // moves, root placements sent to lookahead
   Evaluator e = Evaluator((Board[] bs) => {
     f32[] v = finalScore(bs);
     if (look == 0) { return v; }
     if (look2 > 0) { return deep(bs); }
-    return lookahead(bs, v, look, deeper);
+    i32 k = margin < 0 ? look : shortlistSize(v, look, margin as~ f32);
+    if (margin >= 0) {
+      counts[0] += 1;
+      if (k == 1) { return v; }
+      counts[1] += k;
+    }
+    return lookahead(bs, v, k, deeper);
   });
   i32 from = parseInt(args[2]);
   i32 to = parseInt(args[3]);
@@ -111,6 +126,9 @@ export async i32 main(Sys sys) {
     GameResult r = play(Board.empty(130), Pieces.seeded(seed), e);
     sys.log("\{seed} \{r.score} \{r.positions} \{r.lines} \{r.tetrises}");
     results[seed - from] = r;
+  }
+  if (margin >= 0 && counts[0] > 0) {
+    sys.log("root placements searched per move: \{(counts[1] as f64) / (counts[0] as f64)}");
   }
   report(sys, results);
   return 0;

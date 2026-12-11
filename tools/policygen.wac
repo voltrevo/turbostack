@@ -1,0 +1,49 @@
+// wac run --allow-read --allow-write tools/policygen.wac <dual.weights> <seed> <game.bin> [max-positions]
+// Play the exhaustive one-piece teacher. Each position starts with a little-endian u32 count, then per placement
+// the greedy final score, exhaustive final score and 64 frozen hidden activations as f32s. A terminal board has
+// no residual to learn, so its activations are all zero.
+
+import { Sys } from "std";
+import { Buf } from "core";
+import { Device, Tensor, loadWeights } from "tensor";
+import { Board } from "../src/board.wac";
+import { Pieces, argmax } from "../src/game.wac";
+import { lookahead } from "../src/lookahead.wac";
+import { finalScoresOf } from "../src/selfplay.wac";
+import { ValueNet, ValueConfig } from "../src/value.wac";
+import { parseInt } from "../src/text.wac";
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 3 || a.len() > 4) { sys.log("policygen: <dual.weights> <seed> <game.bin> [max-positions]"); return 1; }
+  Device d = Device.cpu();
+  ValueNet net = ValueNet.create(d, ValueConfig.dual());
+  auto loaded = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
+  if (loaded.isErr()) { sys.log(loaded.err()!); return 1; }
+  i32 seed = parseInt(a[1]);
+  Pieces rng = Pieces.seeded(seed);
+  Board b = Board.empty(130);
+  Buf out = Buf.create();
+  i32 limit = a.len() == 4 ? parseInt(a[3]) : 2500;
+  if (limit < 1) { sys.log("policygen: max-positions must be positive"); return 1; }
+  for (i32 t = 0; !b.finished && t < limit; t++) {
+    Board[] cs = b.choices(rng.next());
+    if (cs.len() == 0) { break; }
+    f32[] v = finalScoresOf(d, net, cs, 0);
+    f32[] q = lookahead(cs, v, cs.len(), (Board[] bs) => finalScoresOf(d, net, bs, 1));
+    Tensor h = d.tidy(() => net.features(d, cs));
+    f32[] x = h.valuesNow();
+    h.dispose();
+    out.pushU32(cs.len() as@ u32);
+    for (i32 i = 0; i < cs.len(); i++) {
+      out.pushU32(f32.toBits(v[i]));
+      out.pushU32(f32.toBits(q[i]));
+      for (i32 j = 0; j < net.config.hidden; j++) { out.pushU32(f32.toBits(cs[i].finished ? 0.0 : x[i * net.config.hidden + j])); }
+    }
+    b = cs[argmax(q)];
+  }
+  auto saved = await sys.writeFile(a[2], out.bytes());
+  if (saved.isErr()) { sys.log(saved.err()!); return 1; }
+  sys.log("\{seed} \{b.score}");
+  return 0;
+}

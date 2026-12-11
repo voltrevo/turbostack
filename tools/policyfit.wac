@@ -1,0 +1,162 @@
+// wac run --allow-read --allow-write tools/policyfit.wac <dual.weights> <out.weights> <game.bin>... [--screen <held.bin>...]
+//
+// Distil exhaustive one-piece lookahead into the root ranking. Keep the feature extractor and the leaf head
+// frozen. A linear correction to the greedy logits can be folded into head 0, so a dual player needs no extra
+// forward pass. This checkpoint is for choosing candidates, not for estimating the cost of a human move.
+
+import { Sys } from "std";
+import { Vec, math } from "core";
+import { argmax } from "../src/game.wac";
+import { shortlistSize } from "../src/lookahead.wac";
+import { Device, loadWeights, saveWeightsNow } from "tensor";
+import { ValueConfig, ValueNet, SCALE } from "../src/value.wac";
+
+static f64 TEMP = 30.0;
+
+struct Group {
+  f64[] greedy;
+  f64[] teacher;
+  f64[] target;
+  f64[] features;
+}
+
+u32 word(u8[] b, i32 i) {
+  return ((b[i] as i32) | ((b[i + 1] as i32) << 8) | ((b[i + 2] as i32) << 16) | ((b[i + 3] as i32) << 24)) as@ u32;
+}
+
+void softmax(f64[] x) {
+  f64 best = x[0];
+  for (f64 v in x) { if (v > best) { best = v; } }
+  f64 sum = 0.0;
+  for (i32 i = 0; i < x.len(); i++) {
+    x[i] = math.exp((x[i] - best) / TEMP);
+    sum += x[i];
+  }
+  for (i32 i = 0; i < x.len(); i++) { x[i] = x[i] / sum; }
+}
+
+bool decode(Vec<Group> groups, u8[] b, i32 width) {
+  if (b.len() == 0) { return false; }
+  i32 at = 0;
+  while (at < b.len()) {
+    if (b.len() - at < 4) { return false; }
+    i32 n = word(b, at) as@ i32;
+    at += 4;
+    if (n < 1 || n > (b.len() - at) / (4 * (width + 2))) { return false; }
+    Group g = Group(f64[].filled(n, 0.0), f64[].filled(n, 0.0), f64[].filled(n, 0.0), f64[].filled(n * width, 0.0));
+    for (i32 i = 0; i < n; i++) {
+      g.greedy[i] = f32.fromBits(word(b, at)) as f64;
+      g.target[i] = f32.fromBits(word(b, at + 4)) as f64;
+      g.teacher[i] = g.target[i];
+      at += 8;
+      for (i32 j = 0; j < width; j++) {
+        g.features[i * width + j] = f32.fromBits(word(b, at)) as f64;
+        at += 4;
+      }
+    }
+    softmax(g.target);
+    groups.push(g);
+  }
+  return true;
+}
+
+// Full-batch Adam on the sum of within-position cross-entropies. Work in points. The gradient below is
+// scaled by TEMP, including the gradient of the L2 penalty 0.15 * ||delta / TEMP||².
+f64[] fit(Group[] groups, i32 width) {
+  f64[] delta = f64[].filled(width, 0.0);
+  f64[] m = f64[].filled(width, 0.0);
+  f64[] v = f64[].filled(width, 0.0);
+  f64 b1 = 1.0;
+  f64 b2 = 1.0;
+  for (i32 step = 0; step < 100; step++) {
+    f64[] grad = f64[].filled(width, 0.0);
+    for (Group g in groups) {
+      f64[] p = f64[].filled(g.greedy.len(), 0.0);
+      for (i32 i = 0; i < p.len(); i++) {
+        p[i] = g.greedy[i];
+        for (i32 j = 0; j < width; j++) { p[i] += delta[j] * g.features[i * width + j]; }
+      }
+      softmax(p);
+      for (i32 i = 0; i < p.len(); i++) {
+        f64 diff = p[i] - g.target[i];
+        for (i32 j = 0; j < width; j++) { grad[j] += diff * g.features[i * width + j]; }
+      }
+    }
+    b1 *= 0.9;
+    b2 *= 0.999;
+    for (i32 j = 0; j < width; j++) {
+      f64 a = grad[j] + 0.3 * delta[j] / TEMP;
+      m[j] = 0.9 * m[j] + 0.1 * a;
+      v[j] = 0.999 * v[j] + 0.001 * a * a;
+      delta[j] -= 2.0 * (m[j] / (1.0 - b1)) / ((v[j] / (1.0 - b2)).sqrt() + 1.0e-8);
+    }
+  }
+  return delta;
+}
+
+// Screen on entire games excluded from training. Measure loss in teacher points, counting tied optima as hits.
+// Apply the correction to stored scores here. Whole games use the rounded, folded f32 weights instead.
+void screen(Sys sys, Group[] groups, f64[] delta, i32 margin) {
+  i32 misses = 0;
+  i32 searched = 0;
+  f64 loss = 0.0;
+  for (Group g in groups) {
+    f32[] scores = f32[].filled(g.greedy.len(), 0.0);
+    f64 best = g.teacher[0];
+    for (i32 i = 0; i < scores.len(); i++) {
+      f64 z = g.greedy[i];
+      for (i32 j = 0; j < delta.len(); j++) { z += delta[j] * g.features[i * delta.len() + j]; }
+      scores[i] = z as~ f32;
+      if (g.teacher[i] > best) { best = g.teacher[i]; }
+    }
+    i32 k = margin < 0 ? (scores.len() < 3 ? scores.len() : 3) : shortlistSize(scores, 3, margin as~ f32);
+    if (k > 1) { searched += k; }
+    f64 kept = -1.0e30;
+    for (i32 t = 0; t < k; t++) {
+      i32 i = argmax(scores);
+      if (g.teacher[i] > kept) { kept = g.teacher[i]; }
+      scores[i] = -1.0e30;
+    }
+    if (best > kept) { misses++; }
+    loss += best - kept;
+  }
+  f64 n = groups.len() as f64;
+  sys.log("margin \{margin}: \{misses}/\{groups.len()} misses, mean loss \{loss / n}, searched \{(searched as f64) / n}");
+}
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 3) { sys.log("policyfit: <dual.weights> <out.weights> <game.bin>... [--screen <held.bin>...]"); return 1; }
+  Device d = Device.cpu();
+  ValueNet net = ValueNet.create(d, ValueConfig.dual());
+  auto loaded = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
+  if (loaded.isErr()) { sys.log(loaded.err()!); return 1; }
+  Vec<Group> groups = Vec.create();
+  Vec<Group> held = Vec.create();
+  bool holdout = false;
+  for (i32 f = 2; f < a.len(); f++) {
+    if (a[f] == "--screen") { holdout = true; continue; }
+    if (!decode(holdout ? held : groups, (await sys.readFile(a[f])).orElse(u8[]()), net.config.hidden)) {
+      sys.log("policyfit: missing or malformed game \{a[f]}");
+      return 1;
+    }
+  }
+  if (groups.len() == 0 || (holdout && held.len() == 0)) { sys.log("missing games"); return 1; }
+  f64[] delta = fit(groups.toArray(), net.config.hidden);
+  if (holdout) {
+    for (i32 margin in [-1, 150, 250]) {
+      sys.log("greedy then policy (margin -1 means fixed top three)");
+      screen(sys, held.toArray(), f64[].filled(delta.len(), 0.0), margin);
+      screen(sys, held.toArray(), delta, margin);
+    }
+  }
+  f32[] kernel = net.params[10].valuesNow();
+  for (i32 j = 0; j < delta.len(); j++) {
+    kernel[2 * j] = ((kernel[2 * j] as f64) + delta[j] / SCALE) as~ f32;
+  }
+  net.params[10].assign(d.tensor(kernel, net.params[10].shape));
+  auto saved = await sys.writeFile(a[1], saveWeightsNow(net.params));
+  if (saved.isErr()) { sys.log(saved.err()!); return 1; }
+  sys.log("policyfit: \{groups.len()} positions, wrote \{a[1]}");
+  return 0;
+}
