@@ -11,3 +11,5 @@
 - `fast-dual.weights` — a `dual` network learned from nothing in 27 minutes of training on a Mac's GPU
   (`tools/learn.wac`, run s4 then its lookahead phase, `docs/fast-training.md`): 28,150 ± 313 with lookahead on games
   1–200, against `self-taught-dual.weights`' 28,590 (−440 ± 383 game by game).
+- `root-policy.weights` — experimental dual checkpoint for ranking root placements. Head 0 includes the policy
+  correction. Keep using the original checkpoint for coaching. See [the experiment](../docs/policy.md).

@@ -1,0 +1,13 @@
+import { Check } from "./check.wac";
+import { shortlistSize } from "../src/lookahead.wac";
+
+export string test_policy_margin() {
+  Check t = Check.create();
+  f32[] scores = [50.0, 151.0, 300.0, 150.0, 149.0];
+  t.ok(shortlistSize(scores, 4, 150.0) == 3, "include the exact margin");
+  t.ok(shortlistSize(scores, 2, 150.0) == 2, "respect the search cap");
+  t.ok(shortlistSize(scores, 3, 148.0) == 1, "clear winner");
+  t.ok(shortlistSize([20.0, 20.0, 5.0], 3, 0.0) == 2, "tied at the top");
+  t.ok(shortlistSize(f32[](), 3, 10.0) == 0, "no legal placements");
+  return t.report();
+}

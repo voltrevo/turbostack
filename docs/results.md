@@ -275,3 +275,9 @@ The unfiltered time is 12 games' wall clock (`docs/runs/pfilter-unfiltered-timin
 included, a few ms a move); the filtered times are measured inside the game. **T = 0 at 0.99 plays the same game as
 unfiltered lookahead in 162 of 200, is statistically indistinguishable in score (−151 ± 147, about one standard
 error), and takes 1.9 times less time a move.** It meets the bar for the duel page; it has not been switched.
+
+## Learning which placements to search
+
+[Root policy experiment](policy.md): the existing shortlist missed an exhaustive optimum only 19 times in
+2,756 held-out positions. The trained head missed 17. No clear gain in game score. A simple 280-point cutoff
+on the original network searched 24% fewer root placements for −70 ± 201 points over 200 games.
