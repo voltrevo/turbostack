@@ -1,0 +1,120 @@
+// See docs/spatial.md for the training and evaluation commands.
+// For each of the usual three root candidates, let v10 select one reply per next piece. Evaluate
+// the spatial correction on those 21 boards together. The original player still generates the data.
+
+import { Sys } from "std";
+import { Buf } from "core";
+import { Device, loadWeights } from "tensor";
+import { Board, PIECE_COUNT } from "../src/board.wac";
+import { Pieces, argmax } from "../src/game.wac";
+import { dualLook, finalScoresOf } from "../src/selfplay.wac";
+import { Spatial } from "../src/spatial.wac";
+import { parseInt } from "../src/text.wac";
+import { ValueConfig, ValueNet } from "../src/value.wac";
+
+// Per reply, little-endian: two float32 final scores (v10 and the deeper teacher), then
+// lines left (zero for a constant branch) and the 20 row masks, each as a 32-bit word.
+void record(Buf out, Board b, f32 score, f32 target) {
+  out.pushU32(f32.toBits(score));
+  out.pushU32(f32.toBits(target));
+  out.pushU32((b.finished ? 0 : b.linesRemaining()) as@ u32);
+  for (i32 row in b.rows) { out.pushU32(row as@ u32); }
+}
+
+i32 choose(Device d, ValueNet net, Spatial cnn, Board[] cs, bool generate, Buf out) {
+  f32[] root = finalScoresOf(d, net, cs, 0);
+  i32[] top = i32[].filled(3, 0);
+  Board[] replies = Board[].filled(3 * PIECE_COUNT, cs[0]);
+  f32[] scores = f32[].filled(replies.len(), 0.0);
+  for (i32 i = 0; i < 3; i++) {
+    top[i] = argmax(root);
+    root[top[i]] = -1.0e30;
+    Board c = cs[top[i]];
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      i32 j = i * PIECE_COUNT + p;
+      Board[] bs = c.finished ? Board[]() : c.choices(p);
+      if (bs.len() == 0) {
+        Board end = c.clone();
+        end.finished = true;
+        replies[j] = end;
+        scores[j] = c.score as~ f32;
+        if (generate) { record(out, end, scores[j], scores[j]); }
+        continue;
+      }
+      f32[] v = finalScoresOf(d, net, bs, 1);
+      i32 best = argmax(v);
+      replies[j] = bs[best];
+      scores[j] = v[best];
+      if (generate) {
+        f32[] teacher = dualLook(d, net, bs, 2);
+        record(out, replies[j], scores[j], teacher[argmax(teacher)]);
+      }
+    }
+  }
+  f32[] delta = generate ? f32[].filled(replies.len(), 0.0) : cnn.corrections(d, replies);
+  f32[] values = f32[].filled(cs.len(), -1.0e30);
+  for (i32 i = 0; i < 3; i++) {
+    f64 sum = 0.0;
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      i32 j = i * PIECE_COUNT + p;
+      sum += (scores[j] as f64) + (delta[j] as f64);
+    }
+    values[top[i]] = (sum / (PIECE_COUNT as f64)) as~ f32;
+  }
+  return argmax(values);
+}
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 4 || a.len() > 5 || (a[0] != "gen" && a[0] != "play" && a[0] != "bench")) {
+    sys.log("spatial: gen <dual.weights> <seed> <file> [moves] or play|bench <dual.weights> <seed> <spatial.weights> [moves]");
+    return 1;
+  }
+  bool generate = a[0] == "gen";
+  Device d = Device.cpu();
+  ValueNet net = ValueNet.create(d, ValueConfig.dual());
+  auto loaded = loadWeights(net.params, (await sys.readFile(a[1])).orElse(u8[]()));
+  if (loaded.isErr()) { sys.log(loaded.err()!); return 1; }
+  Spatial cnn = Spatial.create(d);
+  if (!generate) {
+    auto weights = loadWeights(cnn.params, (await sys.readFile(a[3])).orElse(u8[]()));
+    if (weights.isErr()) { sys.log(weights.err()!); return 1; }
+  }
+  Pieces rng = Pieces.seeded(parseInt(a[2]));
+  Board b = Board.empty(130);
+  Buf out = Buf.create();
+  i32 limit = a.len() == 5 ? parseInt(a[4]) : 2500;
+  if (limit < 1) { sys.log("moves must be positive"); return 1; }
+  bool bench = a[0] == "bench";
+  if (bench && limit <= 5) { sys.log("bench needs more than five moves"); return 1; }
+  i64 original = 0 as i64;
+  i64 corrected = 0 as i64;
+  i32 moves = 0;
+  while (!b.finished && moves < limit) {
+    Board[] cs = b.choices(rng.next());
+    if (cs.len() < 3) { sys.log("expected at least three legal placements"); return 1; }
+    if (bench) {
+      // Compare both players on identical positions, following v10 and skipping the first five timings.
+      i64 start = await sys.monotonicNanos();
+      i32 pick = argmax(dualLook(d, net, cs, 3));
+      i64 mid = await sys.monotonicNanos();
+      choose(d, net, cnn, cs, false, out);
+      i64 end = await sys.monotonicNanos();
+      if (moves >= 5) { original += mid - start; corrected += end - mid; }
+      b = cs[pick];
+    } else {
+      b = cs[choose(d, net, cnn, cs, generate, out)];
+    }
+    moves++;
+  }
+  if (bench && moves > 5) {
+    f64 divisor = 1e6 * ((moves - 5) as f64);
+    sys.log("ms per move: v10 \{(original as~ f64) / divisor}, spatial \{(corrected as~ f64) / divisor}");
+  }
+  if (generate) {
+    auto saved = await sys.writeFile(a[3], out.bytes());
+    if (saved.isErr()) { sys.log(saved.err()!); return 1; }
+  }
+  sys.log("\{a[2]} \{b.score} \{moves + 1} \{b.linesCleared} \{b.tetrises}");
+  return 0;
+}

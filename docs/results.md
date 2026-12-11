@@ -180,6 +180,12 @@ It makes the same move 98% of the time, but the moves it changes cost far more t
 ranks wrongly are the unusual ones that matter. As it stands it is not for the duel page; keeping more, or a better
 filter, would have to be measured in games again.
 
+## Spatial corrections to v10's selected replies
+
+[Four residual blocks](spatial.md) reduced the mean absolute error of centered move values against
+the two-piece teacher by 4.7% on seeds 14025–14032 and 2.7% on 16001–16008. On 300 paired games
+the change was +187 ± 302 points. The CNN is available as an experiment in `tools/spatial.wac`.
+
 ## Other ways to combine the seven pieces' outcomes (branch `risk`)
 
 One-piece lookahead values a placement as the **mean**, over the seven pieces that could come next, of the best each

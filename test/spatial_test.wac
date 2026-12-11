@@ -1,0 +1,32 @@
+import { Device } from "tensor";
+import { Check } from "./check.wac";
+import { Board } from "../src/board.wac";
+import { Spatial } from "../src/spatial.wac";
+
+// Route a single input through the center of a 3x3 kernel, four identity skips and both dense layers.
+void weight(Device d, Spatial net, i32 layer, i32 index) {
+  auto p = net.params[2 * layer];
+  f32[] values = p.valuesNow();
+  values[index] = 1.0;
+  p.assign(d.tensor(values, p.shape));
+}
+
+export string test_spatial_layout_skips_and_terminal_mask() {
+  Check t = Check.create();
+  Device d = Device.cpu();
+  Spatial net = Spatial.create(d);
+  weight(d, net, 0, 4 * 3 * 16);
+  weight(d, net, 9, (14 * 10 + 2) * 16 * 32);
+  weight(d, net, 10, 0);
+  Board b = Board.empty(130);
+  b.flip(19, 2);
+  Board end = b.clone();
+  end.finished = true;
+  Board other = Board.empty(130);
+  other.flip(19, 7);
+  f32[] scores = net.corrections(d, [b, end, other]);
+  t.ok(scores[0] == 100.0, "bottom row, column 2, correct scale");
+  t.ok(scores[1] == 0.0, "final score is exact");
+  t.ok(scores[2] == 0.0, "do not reflect columns");
+  return t.report();
+}
