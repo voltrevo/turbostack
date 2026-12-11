@@ -1,0 +1,65 @@
+import { Check } from "./check.wac";
+import { Buf } from "core";
+import { LeafGame, Estimate, update } from "../src/leaf.wac";
+
+// Three candidates, one feature. Each piece can take 10 + feature * delta or a flat 11.
+LeafGame example(f32 offset) {
+  Buf out = Buf.create();
+  for (i32 i = 1; i <= 3; i++) {
+    out.pushU32(f32.toBits(10.0 + offset + 2.0 * (i as~ f32)));
+    for (i32 p = 0; p < 7; p++) {
+      out.pushU32(2 as u32);
+      out.pushU32(f32.toBits(10.0));
+      out.pushU32(f32.toBits(i as~ f32));
+      out.pushU32(f32.toBits(11.0));
+      out.pushU32(f32.toBits(0.0));
+    }
+  }
+  return LeafGame.decode(out.bytes());
+}
+
+export string test_leaf_max_changes_derivative() {
+  Check t = Check.create();
+  LeafGame g = example(0.0);
+  t.ok(g.valid(1) && !g.valid(64), "check the data layout");
+  t.ok(g.target() == 12.0, "first target");
+  Estimate first = g.search([0.0]);
+  t.ok(first.base == 11.0 && first.gradient[0] == 0.0, "constant winner");
+  g.at = 0;
+  g.target();
+  Estimate next = g.search([2.0]);
+  t.ok(next.value([2.0]) == 12.0 && next.gradient[0] == 1.0, "switch replies after an update");
+  return t.report();
+}
+
+export string test_leaf_relative_fit() {
+  Check t = Check.create();
+  f64 a = update([example(0.0)], [2.0], 0.0)[0];
+  f64 b = update([example(50.0)], [2.0], 0.0)[0];
+  // Centered features [-1,0,1], targets [-2,0,2], unit ridge.
+  t.ok((a - 4.0 / 3.0).abs() < 1.0e-8 && (a - b).abs() < 1.0e-8, "cancel common error");
+  f64 c = update([example(0.0)], [2.0], 1.0)[0];
+  t.ok((c - 28.0 / 15.0).abs() < 1.0e-8, "absolute control");
+  return t.report();
+}
+
+export string test_leaf_chance_node_and_ties() {
+  Check t = Check.create();
+  Buf out = Buf.create();
+  out.pushU32(f32.toBits(100.0));
+  for (i32 p = 0; p < 7; p++) {
+    out.pushU32(2 as u32);
+    out.pushU32(f32.toBits((p + 10) as~ f32));
+    out.pushU32(f32.toBits(p as~ f32));
+    out.pushU32(f32.toBits(13.0));
+    out.pushU32(f32.toBits(0.0));
+  }
+  LeafGame game = LeafGame.decode(out.bytes());
+  t.ok(!game.valid(1), "reject a partial position");
+  game.target();
+  Estimate e = game.search([0.0]);
+  // Three flat winners, a tie won by the first reply, three sloped winners.
+  t.ok((e.base - 97.0 / 7.0).abs() < 1.0e-8, "average seven maxima");
+  t.ok((e.gradient[0] - 18.0 / 7.0).abs() < 1.0e-8, "average active gradients including the first tie");
+  return t.report();
+}

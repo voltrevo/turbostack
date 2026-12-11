@@ -144,6 +144,12 @@ and `docs/runs/turbostack-one-piece-1-200.txt`):
 The difference shrank as games came in — +795 ± 479 after 49, +506 ± 320 after 138 — and at 1.3 standard errors it is
 not a clear win for 14 times the cost, so it is not on the duel page.
 
+## Fitting the leaf head through one-piece search
+
+[Relative-value experiment](leaf.md): fitting the leaf weights to imitate the two-piece teacher reduced
+held-out root RMSE from 51.33 to 40.53 points. Centering the errors by position showed why it barely
+changed decisions. The relative fit scored 28,361 over games 1–200, −229 ± 243 against v10.
+
 ## A cheap filter for the deepest level (branch `filter`)
 
 Nearly all of lookahead's work is valuing every placement of every next piece, only to take the best of each piece's

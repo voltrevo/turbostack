@@ -115,6 +115,12 @@ export struct ValueNet {
 
   /** Each board's values, `[n, heads]`, in the network's units — thousands of points still to come. */
   Tensor forward(this, Device d, Board[] boards) {
+    Tensor h = this.features(d, boards);
+    return h.matmul(this.params[10]).add(this.params[11]);
+  }
+
+  /** Final hidden layer, shared by the value heads and the experimental placement policy. */
+  Tensor features(this, Device d, Board[] boards) {
     Variable[] p = this.params;
     i32 n = boards.len();
     Tensor a = packedWalledBoards(d, boards, this.lines).conv2d(p[0], [1, 1], Padding.Valid, [1, 1]).add(p[1]).leakyRelu(0.01);
@@ -123,7 +129,7 @@ export struct ValueNet {
     Tensor joined = rows.concat([cols, this.extras(d, boards)], 1);
     Tensor h1 = joined.matmul(p[6]).add(p[7]).leakyRelu(0.01);
     Tensor h2 = h1.matmul(p[8]).add(p[9]).leakyRelu(0.01).add(h1);
-    return h2.matmul(p[10]).add(p[11]);
+    return h2;
   }
 
   /** Each board's value in points, as plain numbers. A finished game has nothing to come, whatever the network says. */

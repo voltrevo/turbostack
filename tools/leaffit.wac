@@ -1,0 +1,97 @@
+// wac run --allow-read --allow-write tools/leaffit.wac <dual.weights> <out.weights> relative|absolute|centered <games...> [--screen <held-out games...>]
+// Fit only the leaf column. The root scores, trunk and network shape stay exactly as in the input checkpoint.
+
+import { Sys } from "std";
+import { Vec } from "core";
+import { Device, loadWeights, saveWeightsNow } from "tensor";
+import { LeafGame, update } from "../src/leaf.wac";
+import { ValueNet, ValueConfig, SCALE } from "../src/value.wac";
+
+// Report both the score error and what remains after removing each position's common error.
+// Regret is measured against the teacher's best of the same three candidates.
+struct Screen {
+  i32 count;
+  f64 squared;
+  f64 centered;
+  f64 regret;
+  i32 misses;
+
+  void add(this, LeafGame game, f64[] delta) {
+    game.at = 0;
+    while (game.at < game.data.len()) {
+      f64[] err = f64[].filled(3, 0.0);
+      f64 best = -1.0e30;
+      f64 predicted = -1.0e30;
+      f64 chosen = 0.0;
+      for (i32 i = 0; i < 3; i++) {
+        f64 target = game.target();
+        f64 value = game.search(delta).value(delta);
+        if (target > best) { best = target; }
+        if (value > predicted) { predicted = value; chosen = target; }
+        err[i] = value - target;
+      }
+      f64 mean = (err[0] + err[1] + err[2]) / 3.0;
+      for (f64 e in err) {
+        this.squared += e * e;
+        this.centered += (e - mean) * (e - mean);
+      }
+      this.count++;
+      this.regret += best - chosen;
+      if (best > chosen) { this.misses++; }
+    }
+  }
+
+  void report(this, Sys sys, string name) {
+    f64 n = this.count as f64;
+    f64 rms = (this.squared / (3.0 * n)).sqrt();
+    f64 centered = (this.centered / (3.0 * n)).sqrt();
+    sys.log("\{name}: RMSE \{rms}, centered RMSE \{centered}, misses \{this.misses}/\{this.count}, mean regret \{this.regret / n}");
+  }
+}
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 4 || (a[2] != "relative" && a[2] != "absolute" && a[2] != "centered")) {
+    sys.log("leaffit: <dual.weights> <out.weights> relative|absolute|centered <games...> [--screen <held-out games...>]");
+    return 1;
+  }
+  Device d = Device.cpu();
+  ValueNet net = ValueNet.create(d, ValueConfig.dual());
+  auto loaded = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
+  if (loaded.isErr()) { sys.log(loaded.err()!); return 1; }
+  Vec<LeafGame> games = Vec.create();
+  i32 split = a.len();
+  for (i32 f = 3; f < a.len(); f++) {
+    if (a[f] == "--screen") { split = f; break; }
+  }
+  if (split == 3 || split == a.len() - 1) { sys.log("missing games"); return 1; }
+  for (i32 f = 3; f < split; f++) {
+    LeafGame game = LeafGame.decode((await sys.readFile(a[f])).orElse(u8[]()));
+    if (!game.valid(net.config.hidden)) { sys.log("missing or malformed game: \{a[f]}"); return 1; }
+    games.push(game);
+  }
+  f64[] delta = f64[].filled(net.config.hidden, 0.0);
+  f64 alpha = a[2] == "relative" ? 0.05 : (a[2] == "absolute" ? 1.0 : 0.0);
+  for (i32 step = 0; step < 4; step++) { delta = update(games.toArray(), delta, alpha); }
+  if (split < a.len()) {
+    Screen base = Screen(0, 0.0, 0.0, 0.0, 0);
+    Screen trained = Screen(0, 0.0, 0.0, 0.0, 0);
+    for (i32 f = split + 1; f < a.len(); f++) {
+      LeafGame game = LeafGame.decode((await sys.readFile(a[f])).orElse(u8[]()));
+      if (!game.valid(net.config.hidden)) { sys.log("missing or malformed game: \{a[f]}"); return 1; }
+      base.add(game, f64[].filled(net.config.hidden, 0.0));
+      trained.add(game, delta);
+    }
+    base.report(sys, "original");
+    trained.report(sys, a[2]);
+  }
+  f32[] kernel = net.params[10].valuesNow();
+  for (i32 j = 0; j < delta.len(); j++) {
+    kernel[2 * j + 1] = ((kernel[2 * j + 1] as f64) + delta[j] / SCALE) as~ f32;
+  }
+  net.params[10].assign(d.tensor(kernel, net.params[10].shape));
+  auto saved = await sys.writeFile(a[1], saveWeightsNow(net.params));
+  if (saved.isErr()) { sys.log(saved.err()!); return 1; }
+  sys.log("fitted \{a[2]} on \{games.len()} games");
+  return 0;
+}
