@@ -1032,6 +1032,11 @@ static string STYLE = """
   /* Keep the score near the landing area. Only the board shrinks to fit the remaining
      height on phones. Leave room across the screen for the timer frame on both sides. */
   .playing.local .boardwrap { order: -1; }
+  /* In vs AI give the pull the full width above the scores. Keep the lead description
+     available to screen readers without taking space on the card. */
+  .playing.local .match .scores { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 24px 24px; row-gap: 0; }
+  .playing.local .match .leadbar { grid-area: 1 / 1 / 2 / -1; }
+  .playing.local .match .say { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
   @media (max-width: 759px) and (orientation: portrait) {
     .playing.local .layout { grid-template-rows: minmax(0, 1fr); padding-block: 6px; }
     .playing.local .boardcol { width: min(100%, 520px); height: 100%; justify-content: safe center; }
