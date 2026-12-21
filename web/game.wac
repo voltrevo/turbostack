@@ -54,7 +54,7 @@
 //
 // **A room** (the Mode menu, or an invite link, `#room-<code>`) is that match among people: any number up to eight,
 // everyone on the same pieces, refereed by TurboStack's server (`server/match.wac`), which deals the pieces a move
-// ahead and plays every move by the rules, so nobody sees the sequence and no score is one the moves did not make.
+// ahead and scores every placement with Zen #38 at horizon 100, including moves without a clear.
 // One player makes the room and is given its code; the others join with it, each under a name of their choosing, and
 // the first seat starts the match. First place goes to whoever leads the next player by 20 seconds for ten, and then
 // the same is asked of those left. The page keeps what the referee says in a `RoomView` (`web/room.wac`): the others'
@@ -84,6 +84,7 @@
 // along, merged in by the server, so nothing either kept is lost. Signing out leaves the account as it was, for the key or
 // a link code to come back to; Delete my data deletes it, here and on the server.
 
+import { unbase64 } from "../src/base64.wac";
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site, Sound, Voice, when } from "web";
 import { Read, Result, Ticket, Vec } from "core";
 import { Authority, HostFault, Input, Launch, Output, Sys } from "std";
@@ -98,9 +99,9 @@ import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
 import { dualWeights } from "./dualweights.wac";
-import { ZEN_NOTE } from "./zen.wac";
-import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf, unbase64 } from "./judge.wac";
-import { ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { ZEN_NOTE } from "../src/zen.wac";
+import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
+import { recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_BONUS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
@@ -541,9 +542,9 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     more.attr("class", "hidden");
     return;
   }
-  i32 bestScore = 0;
+  i32 bestScore = recordedScore(rows[1]);
   for (i32 i = 1; i < rows.len(); i++) {
-    i32 sc = numberIn(rows[i], "score") as~ i32;
+    i32 sc = recordedScore(rows[i]);
     if (sc > bestScore) { bestScore = sc; }
   }
   string trend = "";
@@ -567,7 +568,7 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     string how = textIn(row, "how");
     Element entry = list.append("div");
     entry.attr("class", "game");
-    entry.append("b").text(thousands(numberIn(row, "score") as~ i32));
+    entry.append("b").text(thousands(recordedScore(row)));
     if (how == "room") {
       // A room's match: the place taken, and who it was among, fetched when asked for.
       string name = textIn(row, "match");
@@ -1053,7 +1054,7 @@ static string STYLE = """
   .shell.race .boardwrap { position: absolute; left: var(--bx); top: var(--by); margin: 0; }
   .shell.race .boardwrap canvas.board { height: var(--bh); min-height: 0; }
   .race .zoneline { display: flex; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 6.25%; align-items: center;
-                    justify-content: flex-end; padding: 0 10px; font-weight: 700; font-size: 14px; color: #f6ddd6;
+                    justify-content: flex-end; padding: 0 10px; font-weight: 700; font-size: clamp(11px, 3.2vw, 14px); color: #f6ddd6;
                     white-space: nowrap; overflow: hidden; pointer-events: none; }
   .race .zonebar { display: block; position: absolute; z-index: 2; left: 0; top: 0; height: 4px; background: #f6ddd6;
                    pointer-events: none; transition: width .3s linear; }
@@ -3346,6 +3347,7 @@ export async i32 main(Page page) {
     // **A room's race**, over the board: the two best of those not yet placed, you on the left when you are one of
     // them, and the lead between them; then the others' boards, and the room's own screen before its match.
     i32 myPlace = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).place : 0;
+    i32 myScore = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).shown() : board.score;
     i32 roomLeft = -1;
     i32 roomRight = -1;
     f64 roomLead = 0.0;
@@ -3473,7 +3475,7 @@ export async i32 main(Page page) {
       // raced for, and the line that says so. Once you are placed or topped out, the others' boards take the screen.
       raceNow = seated && view == 0 && !introOpen && (room.state == COUNTING || room.state == PLAYING) ? (myPlace > 0 || over ? 2 : 1) : 0;
       i32 prizeNow = room.placed() + 1;
-      i32 holder = order.len() >= 2 ? order[0] : -1;
+      i32 holder = racing && room.seats.get(order[0]).counted() > room.seats.get(order[1]).counted() ? order[0] : -1;
       i32[] placing = room.ranked();
       i32 myRank = 0;
       for (i32 x = 0; x < placing.len(); x++) { if (placing[x] == room.you) { myRank = x + 1; } }
@@ -3509,15 +3511,22 @@ export async i32 main(Page page) {
         raceText = "Connection lost · trying again";
       } else if (room.state == COUNTING) {
         raceText = "Get ready";
-      } else if (holder >= 0) {
+      } else if (racing) {
         f64 ahead = room.leadOf(order[0], order[1], roomMs);
         raceShare = ahead / LEAD_MS;
         if (raceShare > 1.0) { raceShare = 1.0; }
         if (raceShare < 0.0) { raceShare = 0.0; }
         string first = order[0] == room.you ? "you" : nameOf(room.seats.get(order[0]));
-        string next = order[1] == room.you ? "you" : nameOf(room.seats.get(order[1]));
-        raceText = "\{medalName(prizeNow)}: \{first} +\{(ahead / 1000.0).floor() as~ i32} s over \{next}"
-                  + (room.leader >= 0 ? " · hold \{(held * 10.0).floor() as~ i32}/10" : "");
+        string gap = room.leader >= 0 ? "hold \{(held * 10.0).floor() as~ i32}/10" : "+\{by}";
+        if (room.seats.len() == 2 && seated) {
+          // Both scores stay visible in the compact race layout, which hides the HUD.
+          string other = nameOf(room.seats.get(roomRight));
+          raceText = "You \{thousands(myScore)} · \{thousands(room.seats.get(roomRight).shown())} "
+                   + other.slice(0, other.len() < 6 ? other.len() : 6) + " · "
+                   + (holder < 0 ? "Level" : room.leader >= 0 ? (room.leader == room.you ? "Your " : "Their ") + gap : (roomLead < 0.0 ? "−" : "+") + by);
+        } else {
+          raceText = (seated ? "You \{thousands(myScore)} · " : "") + medalName(prizeNow) + " " + (holder < 0 ? "Level" : first + " " + gap);
+        }
       }
       string raceKey = "\{raceNow} \{raceText} \{(raceShare * 100.0).floor()} \{room.leader >= 0} \{myRank} \{holder == room.you} \{myPlace}";
       if (raceNow > 0 && raceKey != raceShown) {
@@ -3638,9 +3647,9 @@ export async i32 main(Page page) {
           }
           string hostName = room.host >= 0 && room.host < room.seats.len() ? nameOf(room.seats.get(room.host)) : "the host";
           string between = room.game > 0 ? "Match \{room.game + 1} is next. Players can join or leave now. " : "Send the others this room's link or its code. ";
-          roomSaid.text(hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
+          roomSaid.text("Race score includes the board’s value over the next 100 pieces. Negative scores count as zero for the lead and places. " + (hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
                                 : (room.game > 0 ? "Match \{room.game + 1} is next. " : "") + "Waiting for \{hostName} to start the match."
-                                  + (handicapped ? " A handicap multiplies a player's score in the race." : ""));
+                                  + (handicapped ? " A handicap multiplies a player's score in the race." : "")));
           roomInvite.text("");
           roomInvite.appendText("Invite: ");
           roomInvite.append("code").text("\{home}#room-\{roomCode}");
@@ -3726,11 +3735,11 @@ export async i32 main(Page page) {
       string said = "";
       if (roomOn && endNow == 1) {
         title = "Topped out";
-        said = "Your \{thousands(board.score)} stands, for the others to beat.";
+        said = "Your \{thousands(myScore)} stands, for the others to beat.";
       } else if (roomOn && endNow == 3) {
         title = "\{ordinal(myPlace)} place";
         mood = myPlace == 1 ? "great" : "";
-        said = "\{thousands(board.score)} points · the others play on.";
+        said = "\{thousands(myScore)} points · the others play on.";
       } else if (roomOn) {
         title = myPlace > 0 ? "\{ordinal(myPlace)} of \{room.seats.len()}" : "The match is over";
         mood = myPlace == 1 ? "great" : "";
@@ -4124,7 +4133,7 @@ export async i32 main(Page page) {
           for (i32 x = 2; x < players.len(); x++) {
             if (whole(numberIn(players[x], "place")) != place) { continue; }
             string who = players[x].indexOf("\"you\":true") >= 0 ? "you" : (textIn(players[x], "name").len() > 0 ? textIn(players[x], "name") : "a player who has gone");
-            said += (said.len() > 0 ? " · " : "") + "\{ordinal(place)} \{who} \{thousands(whole(numberIn(players[x], "score")))}";
+            said += (said.len() > 0 ? " · " : "") + "\{ordinal(place)} \{who} \{thousands(recordedScore(players[x]))}";
           }
         }
         historyMatch.text(said);
@@ -4349,7 +4358,7 @@ export async i32 main(Page page) {
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
       helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn ? "on" : ""));
       rotateButton.attr("aria-pressed", lockedGrid == 0 ? "false" : "true");
-      hudScore.text(thousands(board.score));
+      hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");
       i32 visiblePiece = paused || over ? -1 : piece;
       if (visiblePiece != badgePiece) {
@@ -4360,7 +4369,7 @@ export async i32 main(Page page) {
           current.pixels(64, 32, badge(badgePiece));
         }
       }
-      scoreDd.text(thousands(board.score));
+      scoreDd.text(thousands(myScore));
       linesDd.text(aiLevel >= 0 || roomOn ? "\{board.linesCleared}" : "\{board.linesCleared}/130");
       piecesDd.text("\{roomBase + moves.len()}");
       lostDd.text(judgedCount == 0 ? "—" : thousands(whole(lost)));
@@ -4370,7 +4379,7 @@ export async i32 main(Page page) {
                       + ", \{thousands(board.score)} to \{thousands(aiBoard.score)}. ");
         if (judgedCount > 0) { reviewButton(overLine, "g-\{started}-\{gameSeed}", "Look back over it", review); }
       } else if (over && roomOn && myPlace > 0) {
-        overLine.text("\{ordinal(myPlace)} place in the room, with \{thousands(board.score)}. ");
+        overLine.text("\{ordinal(myPlace)} place in the room, with \{thousands(myScore)}. ");
         // The match's record is named in the history once the server has written it.
         for (i32 x = historyRows.len() - 1; x >= 1; x--) {
           string kept = textIn(historyRows[x], "match");

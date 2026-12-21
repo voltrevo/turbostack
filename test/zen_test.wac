@@ -1,6 +1,6 @@
 import { Check } from "./check.wac";
 import { Board } from "../src/board.wac";
-import { Zen } from "../web/zen.wac";
+import { Zen } from "../src/zen.wac";
 import { Rival } from "../web/room.wac";
 
 export string test_zen_score() {
@@ -32,11 +32,11 @@ export string test_zen_room() {
   r.played(1, 0, 0x00f0, 17, 6, 1000.0);
   r.played(1, 0, 0x00f0, 17, 6, 1000.0);
   t.ok(r.countedScores().len() == 1 && r.countedScores().get(0) == 305, "one adjusted point per move, handicap applied");
-  t.ok(r.shown() == 0 && r.scoredAt() == 0.0, "a placement does not earn official points");
+  t.ok(r.shown() == 305 && r.scoredAt() == 1000.0 && r.board.score == 0, "board value counts before a clear");
   r.played(2, 0, 0x00f0, 17, 2, 2000.0);
   r.played(3, 1, 0x0660, 17, -1, 3000.0);
   r.played(4, 0, 0x00f0, 17, 6, 4000.0);
-  t.ok(r.shown() == 50 && r.scoredAt() == 3000.0, "tiebreak time is the last real clear");
+  t.ok(r.shown() == r.countedScores().get(3) && r.scoredAt() == 4000.0 && r.board.score == 40, "tiebreak follows the race score");
   t.ok(r.times.len() == 4 && r.times.get(3) == 4000.0, "graph includes non-clearing moves");
   return t.report();
 }

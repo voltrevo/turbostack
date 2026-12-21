@@ -39,3 +39,8 @@ export string ago(f64 ms) {
   return "\{minutes / (60 * 24)} days ago";
 }
 
+
+/** A race result can be negative, including -1. Old records only have line points. */
+export i32 recordedScore(string row) {
+  return numberIn(row, row.indexOf("\"raceScore\":") >= 0 ? "raceScore" : "score") as~ i32;
+}

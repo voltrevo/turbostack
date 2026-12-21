@@ -7,7 +7,7 @@
 // match's time moves this one on to it, never back, and between lines it runs on the page's.
 
 import { json.parse, json.JsonValue } from "wac";
-import { Zen } from "./zen.wac";
+import { Zen, raceLead, racePoints } from "../src/zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { cellsOf, coloured } from "./draw.wac";
@@ -35,8 +35,8 @@ export struct Rival {
   Board board;
   u8[] colours;
   i32 count;
-  /** Official tiebreak clock, independent of the graph. */
-  f64 lastScored;
+  /** Move on which the current race score was reached, for ties. */
+  i32 scoredOn;
   Zen zen;
   Vec<f64> scores;
   Vec<f64> times;
@@ -56,14 +56,15 @@ export struct Rival {
   Placement[] aimPs;
 
   Rival named(Zen zen, string name, bool here) {
-    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0.0, zen, Vec.create(), Vec.create(), true, 1.0, 0, 0, 0, i32[](), 0, Placement[]());
+    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0, zen, Vec.create(), Vec.create(), true, 1.0, 0, 0, 0, i32[](), 0, Placement[]());
   }
 
   /** Their score as the race counts it. */
-  f64 counted(this) { return (this.board.score as f64) * this.handicap; }
+  f64 adjusted(this) { return this.count == 0 ? 0.0 : this.scores.get(this.count - 1); }
+  f64 counted(this) { return racePoints(this.adjusted(), this.handicap); }
 
-  /** That as a whole number, to show. */
-  i32 shown(this) { return this.counted().round() as~ i32; }
+  /** The signed score for display, even below the standings floor. */
+  i32 shown(this) { return (this.adjusted() * this.handicap).round() as~ i32; }
 
   /** Apply the race handicap to the whole board-adjusted score. */
   Vec<i32> countedScores(this) {
@@ -79,14 +80,14 @@ export struct Rival {
   void played(this, i32 n, i32 piece, i32 grid, i32 row, i32 col, f64 ms) {
     if (n != this.count + 1 || piece < 0 || piece > 6) { return; }
     Placement p = Placement(grid, row, col);
-    i32 before = this.board.score;
+    f64 before = this.counted();
     this.colours = coloured(this.colours, p, piece);
     this.board = this.board.after(p);
     this.board.linesMax = this.board.linesCleared + 130;
     this.count++;
     this.aimCells = i32[]();
-    if (this.board.score > before) { this.lastScored = ms; }
     this.scores.push(this.zen.adjusted(this.board));
+    if (this.counted() != before) { this.scoredOn = n; }
     this.times.push(ms);
     this.stale = true;
   }
@@ -108,7 +109,7 @@ export struct Rival {
   /** The cells to draw their aim in: none once their game is over. */
   i32[] aiming(this) { return this.over || this.place > 0 ? i32[]() : this.aimCells; }
 
-  f64 scoredAt(this) { return this.lastScored; }
+  f64 scoredAt(this) { return this.scoredOn == 0 ? 0.0 : this.times.get(this.scoredOn - 1); }
 }
 
 /**
@@ -252,7 +253,7 @@ export struct RoomView {
     Rival x = this.seats.get(a);
     Rival y = this.seats.get(b);
     Rival ahead = x.counted() >= y.counted() ? x : y;
-    return ms * (x.counted() - y.counted()) / (ahead.counted() + LEAD_BONUS * ahead.handicap);
+    return raceLead(ms, x.counted(), y.counted(), ahead.handicap);
   }
 
   /** One line from the server, at the page's time `now`. */
@@ -343,7 +344,11 @@ export struct RoomView {
       this.sync(ms, now);
       if (seat < 0 || seat >= this.seats.len()) { return; }
       Rival r = this.seats.get(seat);
-      r.played(intOf(v.member("n"), 0), intOf(v.member("piece"), -1), intOf(v.member("grid"), 0), intOf(v.member("row"), 0), intOf(v.member("col"), 0), ms);
+      i32 n = intOf(v.member("n"), 0);
+      // Our own placement may have been drawn optimistically. Use the referee's
+      // clock for both the graph and the tiebreak, even after a second local move.
+      if (n > 0 && n <= r.count) { r.times.set(n - 1, ms); }
+      r.played(n, intOf(v.member("piece"), -1), intOf(v.member("grid"), 0), intOf(v.member("row"), 0), intOf(v.member("col"), 0), ms);
       if (v.member("over")?.boolean() ?? false) {
         r.over = true;
         r.stale = true;
