@@ -1,0 +1,42 @@
+import { Check } from "./check.wac";
+import { Board } from "../src/board.wac";
+import { Zen } from "../web/zen.wac";
+import { Rival } from "../web/room.wac";
+
+export string test_zen_score() {
+  Check t = Check.create();
+  Zen z = Zen.create();
+  Board b = Board.empty(130);
+  t.ok(z.adjusted(b) == 0.0, "empty baseline");
+  // Reference points from the original C forward pass, asymmetric rows from the bottom up.
+  i32[] masks = [15, 770, 986, 9];
+  f64[] expected = [6314.030273, 6558.370117, 6182.015137, 4768.876953, 4321.061035];
+  for (i32 i = 0; i < expected.len(); i++) {
+    f64 error = z.forecast(b) - expected[i];
+    t.ok(error > -0.05 && error < 0.05, "C forecast at row \{i}");
+    if (i < masks.len()) {
+      for (i32 j = 0; j < 10; j++) { if ((masks[i] & (1 << (9 - j))) != 0) { b.flip(19 - i, j); } }
+    }
+  }
+  b.score = 100;
+  t.ok(z.adjusted(b).round() == -1893.0, "credit can go negative");
+  b.flip(4, 0);
+  t.ok(z.forecast(b) == 0.0, "top-out");
+  return t.report();
+}
+
+export string test_zen_room() {
+  Check t = Check.create();
+  Rival r = Rival.named(Zen.create(), "Player", true);
+  r.handicap = 1.25;
+  r.played(1, 0, 0x00f0, 17, 6, 1000.0);
+  r.played(1, 0, 0x00f0, 17, 6, 1000.0);
+  t.ok(r.countedScores().len() == 1 && r.countedScores().get(0) == 305, "one adjusted point per move, handicap applied");
+  t.ok(r.shown() == 0 && r.scoredAt() == 0.0, "a placement does not earn official points");
+  r.played(2, 0, 0x00f0, 17, 2, 2000.0);
+  r.played(3, 1, 0x0660, 17, -1, 3000.0);
+  r.played(4, 0, 0x00f0, 17, 6, 4000.0);
+  t.ok(r.shown() == 50 && r.scoredAt() == 3000.0, "tiebreak time is the last real clear");
+  t.ok(r.times.len() == 4 && r.times.get(3) == 4000.0, "graph includes non-clearing moves");
+  return t.report();
+}

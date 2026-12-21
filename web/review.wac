@@ -21,7 +21,8 @@ import { finalScoresOf } from "../src/selfplay.wac";
 import { ValueConfig, ValueNet } from "../src/value.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
 import { dualWeights } from "./dualweights.wac";
-import { ROWS, cellsOf, coloured, drawRace, ordinal, px, render, svgPart, thousands, whole } from "./draw.wac";
+import { ZEN_NOTE, Zen } from "./zen.wac";
+import { ROWS, cellsOf, coloured, drawRace, ordinal, px, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf, unbase64 } from "./judge.wac";
 import { ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { handicapShown } from "./room.wac";
@@ -101,7 +102,6 @@ static string STYLE = """
   .others div { min-width: 0; display: flex; flex-direction: column; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   .others b { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .others .score { color: var(--text); font-weight: 700; font-size: 1.05rem; }
-  .racebox { overflow-x: auto; }
   .review .gone { margin: 30px 4px; color: var(--muted); }
   @media (max-width: 390px) {
     .transport { flex-wrap: wrap; }
@@ -380,6 +380,17 @@ export async i32 reviewMain(Page page, string style, string where) {
   Element lostDd = stat(nowStats, "Points lost so far");
   Element timeDd = stat(nowStats, "Time");
 
+  Element raceCard = panel.append("section");
+  raceCard.attr("class", "card hidden");
+  raceCard.append("h2").text("Board-adjusted score");
+  Element current = raceCard.append("div");
+  Element raceBox = raceCard.append("div");
+  raceBox.attr("class", "racebox");
+  Element race = raceBox.append("svg");
+  Element note = raceCard.append("p");
+  note.attr("class", "note");
+  note.text(ZEN_NOTE);
+
   Element othersCard = panel.append("section");
   othersCard.attr("class", "card hidden");
   othersCard.append("h2").text("The others at this moment");
@@ -400,13 +411,6 @@ export async i32 reviewMain(Page page, string style, string where) {
   worstTitle.text("Costliest moves");
   Element worstList = gameCard.append("div");
   worstList.attr("class", "worst");
-
-  Element raceCard = panel.append("section");
-  raceCard.attr("class", "card hidden");
-  raceCard.append("h2").text("Scores over the match");
-  Element raceBox = raceCard.append("div");
-  raceBox.attr("class", "racebox");
-  Element race = raceBox.append("svg");
 
   Element gone = main.append("p");
   gone.attr("class", "gone");
@@ -561,7 +565,6 @@ export async i32 reviewMain(Page page, string style, string where) {
   if (several) {
     sidesRow.attr("class", "sides");
     othersCard.attr("class", "card");
-    raceCard.attr("class", "card");
     for (i32 i = 0; i < sides.len(); i++) {
       i32 which = i;
       Side side = sides.get(i);
@@ -579,27 +582,29 @@ export async i32 reviewMain(Page page, string style, string where) {
       otherScores[i].attr("class", "score");
       otherTiles[i] = tile;
     }
-    // Each side's score over the match, as it counted: by its handicap.
-    string[] who = string[].filled(sides.len(), "");
-    Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());
-    Vec<f64>[] tm = Vec<f64>[].filled(sides.len(), Vec.create());
-    f64 end = 1.0;
-    for (i32 i = 0; i < sides.len(); i++) {
-      Side side = sides.get(i);
-      who[i] = side.name.slice(0, side.name.len() < 6 ? side.name.len() : 6);
-      Vec<i32> scores = Vec.create();
-      Vec<f64> times = Vec.create();
-      for (i32 k = 0; k < side.steps.len(); k++) {
-        Step s = side.steps.get(k);
-        scores.push(whole((s.cs[s.choice].score as f64) * side.handicap));
-        times.push(s.at);
-        if (s.at > end) { end = s.at; }
-      }
-      sc[i] = scores;
-      tm[i] = times;
-    }
-    drawRace(race, who, sc, tm, end, 340.0, 130.0);
   }
+  raceCard.attr("class", "card");
+  Zen zen = Zen.create();
+  string[] who = string[].filled(sides.len(), "");
+  Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());
+  Vec<f64>[] tm = Vec<f64>[].filled(sides.len(), Vec.create());
+  f64 end = 1.0;
+  for (i32 i = 0; i < sides.len(); i++) {
+    Side side = sides.get(i);
+    who[i] = side.name.slice(0, side.name.len() < 6 ? side.name.len() : 6);
+    Vec<i32> scores = Vec.create();
+    Vec<f64> times = Vec.create();
+    for (i32 k = 0; k < side.steps.len(); k++) {
+      Step s = side.steps.get(k);
+      scores.push(whole(zen.adjusted(s.cs[s.choice]) * side.handicap));
+      times.push(s.at);
+      if (s.at > end) { end = s.at; }
+    }
+    sc[i] = scores;
+    tm[i] = times;
+  }
+  drawRace(race, who, sc, tm, end, 340.0, 130.0);
+  Element cursor = svgPart(race, "line", ["y1", "10", "y2", "109", "stroke", "#fff", "stroke-dasharray", "2 3"]);
 
   i32 sel = 0;
   i32 at = 0;
@@ -809,6 +814,16 @@ export async i32 reviewMain(Page page, string style, string where) {
                      + (s.ms >= 0.0 ? " · \{whole(s.ms / 100.0) / 10}.\{whole(s.ms / 100.0) % 10} s to decide" : ""));
         legend.text(s.choice == s.best ? "Filled: the move played, and the model's" : "Filled: the move played · outlined: the model's");
       }
+      string x = px(raceX(340.0, end, s.at));
+      cursor.attr("x1", x);
+      cursor.attr("x2", x);
+      string values = "";
+      for (i32 i = 0; i < sides.len(); i++) {
+        if (sc[i].len() == 0) { continue; }
+        i32 n = i == sel ? at + 1 : madeBy(sides.get(i), s.at);
+        values += (values.len() > 0 ? " · " : "") + who[i] + " " + thousands(n == 0 ? 0 : sc[i].get(n - 1));
+      }
+      current.text(values);
       Board after = s.cs[s.choice];
       scoreDd.text(thousands(after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
       linesDd.text("\{after.linesCleared}");

@@ -1,0 +1,75 @@
+// Zen 2 #38 at its trained horizon of 100 pieces. See the training branch's src/net.h.
+// The survival head at the end of the checkpoint is unused.
+import { Board, MIN_TOP } from "../src/board.wac";
+import { unbase64 } from "./judge.wac";
+import { zenWeights } from "./zenweights.wac";
+
+export static string ZEN_NOTE = "Score plus the next 100 pieces’ predicted points, minus the same forecast on an empty board. This can fall below zero.";
+
+f32 act(f32 x) { return x > 0.0 ? x : x * 0.05; }
+
+i32 padded(Board b, i32 y) {
+  return y == 20 ? 4095 : 2049 | (y < 0 ? 0 : b.rows[y] << 1);
+}
+
+// At horizon = CAP, the Gaussian basis is exp(-0.5 * (j - 13)^2), followed by horizon/CAP and bias.
+static f32[] BASIS = [
+  2.00500878e-37, 5.38018616e-32, 5.31109225e-27, 1.92874985e-22, 2.57675711e-18,
+  1.26641655e-14, 2.28973485e-11, 1.52299797e-8, 3.72665317e-6, 0.000335462628,
+  0.0111089965, 0.135335283, 0.606530660, 1.0, 1.0, 1.0
+];
+
+export struct Zen {
+  f32[] weights;
+  f32[] patches;
+  f64 empty;
+
+  Zen create() {
+    u8[] bytes = unbase64(zenWeights());
+    f32[] w = f32[].filled(4993, 0.0);
+    for (i32 i = 0; i < w.len(); i++) {
+      i32 bits = 0;
+      for (i32 j = 0; j < 4; j++) { bits = bits | ((bytes[i * 4 + j] as i32) << (8 * j)); }
+      w[i] = f32.fromBits(bits as@ u32);
+    }
+    // Compute the convolution once for each possible 3 by 3 patch.
+    f32[] table = f32[].filled(512 * 32, 0.0);
+    for (i32 p = 0; p < 512; p++) {
+      for (i32 k = 0; k < 32; k++) {
+        f32 a = w[9 * 32 + k];
+        for (i32 i = 0; i < 9; i++) { if ((p & (1 << i)) != 0) { a += w[i * 32 + k]; } }
+        table[p * 32 + k] = act(a);
+      }
+    }
+    Zen z = Zen(w, table, 0.0);
+    z.empty = z.forecast(Board.empty(130));
+    return z;
+  }
+
+  f64 forecast(this, Board b) {
+    // A top-out has no future. A line limit alone does not kill a rolling board.
+    if (b.maxHeight() > 20 - MIN_TOP) { return 0.0; }
+    f32[] x = f32[].filled(144, 0.0);
+    for (i32 y = 0; y < 20; y++) {
+      i32 a = padded(b, y - 1);
+      i32 m = padded(b, y);
+      i32 c = padded(b, y + 1);
+      i32 band = (y / 5) * 32;
+      for (i32 j = 0; j < 10; j++) {
+        i32 p = ((a >> j) & 7) | (((m >> j) & 7) << 3) | (((c >> j) & 7) << 6);
+        for (i32 k = 0; k < 32; k++) { x[band + k] += this.patches[p * 32 + k]; }
+      }
+    }
+    for (i32 i = 0; i < 128; i++) { x[i] *= 0.1; }
+    x.copyFrom(BASIS, 0, 128, 16);
+    f32[] h = f32[].filled(32, 0.0);
+    for (i32 i = 0; i < 144; i++) {
+      for (i32 k = 0; k < 32; k++) { h[k] += x[i] * this.weights[320 + i * 32 + k]; }
+    }
+    f32 v = 0.0;
+    for (i32 k = 0; k < 32; k++) { v += act(h[k]) * this.weights[4928 + k]; }
+    return (v * 1000.0) as f64;
+  }
+
+  f64 adjusted(this, Board b) { return (b.score as f64) + this.forecast(b) - this.empty; }
+}
