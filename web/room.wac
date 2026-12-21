@@ -7,7 +7,7 @@
 // match's time moves this one on to it, never back, and between lines it runs on the page's.
 
 import { json.parse, json.JsonValue } from "wac";
-import { Zen, raceLead } from "../src/zen.wac";
+import { Zen, raceLead, racePoints } from "../src/zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { cellsOf, coloured } from "./draw.wac";
@@ -61,10 +61,10 @@ export struct Rival {
 
   /** Their score as the race counts it. */
   f64 adjusted(this) { return this.count == 0 ? 0.0 : this.scores.get(this.count - 1); }
-  f64 counted(this) { return this.adjusted() * this.handicap; }
+  f64 counted(this) { return racePoints(this.adjusted(), this.handicap); }
 
-  /** That as a whole number, to show. */
-  i32 shown(this) { return this.counted().round() as~ i32; }
+  /** The signed score for display, even below the standings floor. */
+  i32 shown(this) { return (this.adjusted() * this.handicap).round() as~ i32; }
 
   /** Apply the race handicap to the whole board-adjusted score. */
   Vec<i32> countedScores(this) {
@@ -80,14 +80,14 @@ export struct Rival {
   void played(this, i32 n, i32 piece, i32 grid, i32 row, i32 col, f64 ms) {
     if (n != this.count + 1 || piece < 0 || piece > 6) { return; }
     Placement p = Placement(grid, row, col);
-    f64 before = this.adjusted();
+    f64 before = this.counted();
     this.colours = coloured(this.colours, p, piece);
     this.board = this.board.after(p);
     this.board.linesMax = this.board.linesCleared + 130;
     this.count++;
     this.aimCells = i32[]();
     this.scores.push(this.zen.adjusted(this.board));
-    if (this.adjusted() != before) { this.scoredOn = n; }
+    if (this.counted() != before) { this.scoredOn = n; }
     this.times.push(ms);
     this.stale = true;
   }

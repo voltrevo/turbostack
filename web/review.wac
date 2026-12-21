@@ -592,7 +592,7 @@ export async i32 reviewMain(Page page, string style, string where) {
     }
   }
   raceCard.attr("class", "card");
-  if (zenRace) { note.text(ZEN_NOTE + " Handicaps apply to the full race score."); }
+  if (zenRace) { note.text(ZEN_NOTE + " Handicaps apply to the full score. Negative scores count as zero for standings."); }
   Zen zen = Zen.create();
   string[] who = string[].filled(sides.len(), "");
   Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());

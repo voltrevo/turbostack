@@ -3475,7 +3475,7 @@ export async i32 main(Page page) {
       // raced for, and the line that says so. Once you are placed or topped out, the others' boards take the screen.
       raceNow = seated && view == 0 && !introOpen && (room.state == COUNTING || room.state == PLAYING) ? (myPlace > 0 || over ? 2 : 1) : 0;
       i32 prizeNow = room.placed() + 1;
-      i32 holder = order.len() >= 2 ? order[0] : -1;
+      i32 holder = racing && room.seats.get(order[0]).counted() > room.seats.get(order[1]).counted() ? order[0] : -1;
       i32[] placing = room.ranked();
       i32 myRank = 0;
       for (i32 x = 0; x < placing.len(); x++) { if (placing[x] == room.you) { myRank = x + 1; } }
@@ -3511,7 +3511,7 @@ export async i32 main(Page page) {
         raceText = "Connection lost · trying again";
       } else if (room.state == COUNTING) {
         raceText = "Get ready";
-      } else if (holder >= 0) {
+      } else if (racing) {
         f64 ahead = room.leadOf(order[0], order[1], roomMs);
         raceShare = ahead / LEAD_MS;
         if (raceShare > 1.0) { raceShare = 1.0; }
@@ -3523,9 +3523,9 @@ export async i32 main(Page page) {
           string other = nameOf(room.seats.get(roomRight));
           raceText = "You \{thousands(myScore)} · \{thousands(room.seats.get(roomRight).shown())} "
                    + other.slice(0, other.len() < 6 ? other.len() : 6) + " · "
-                   + (room.leader >= 0 ? (room.leader == room.you ? "Your " : "Their ") + gap : (roomLead < 0.0 ? "−" : "+") + by);
+                   + (holder < 0 ? "Level" : room.leader >= 0 ? (room.leader == room.you ? "Your " : "Their ") + gap : (roomLead < 0.0 ? "−" : "+") + by);
         } else {
-          raceText = (seated ? "You \{thousands(myScore)} · " : "") + medalName(prizeNow) + " " + first + " " + gap;
+          raceText = (seated ? "You \{thousands(myScore)} · " : "") + medalName(prizeNow) + " " + (holder < 0 ? "Level" : first + " " + gap);
         }
       }
       string raceKey = "\{raceNow} \{raceText} \{(raceShare * 100.0).floor()} \{room.leader >= 0} \{myRank} \{holder == room.you} \{myPlace}";
@@ -3647,7 +3647,7 @@ export async i32 main(Page page) {
           }
           string hostName = room.host >= 0 && room.host < room.seats.len() ? nameOf(room.seats.get(room.host)) : "the host";
           string between = room.game > 0 ? "Match \{room.game + 1} is next. Players can join or leave now. " : "Send the others this room's link or its code. ";
-          roomSaid.text("Race score includes the board’s value over the next 100 pieces. It can go negative. " + (hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
+          roomSaid.text("Race score includes the board’s value over the next 100 pieces. Negative scores count as zero for the lead and places. " + (hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
                                 : (room.game > 0 ? "Match \{room.game + 1} is next. " : "") + "Waiting for \{hostName} to start the match."
                                   + (handicapped ? " A handicap multiplies a player's score in the race." : "")));
           roomInvite.text("");

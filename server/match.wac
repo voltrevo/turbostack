@@ -9,7 +9,7 @@
 // reached sooner comes ahead of the same score reached later.
 //
 // **A handicap is a multiplier on a seat's score**, from a tenth to ten on an exponential scale (`multiplierOf`), set
-// before a match by the room's host: the race, its leads and its places all go by (line points + Zen #38 board credit) times the handicap, and
+// before a match by the room's host: the race, its leads and its places all go by the handicapped Zen score floored at zero, and
 // the board's own score is still what the moves made. **A room plays match after match** (`again`): the seats, their handicaps and what the room remembers of each
 // player carry over, and between matches players come and go as before the first.
 //
@@ -27,7 +27,7 @@
 // from `out`, a line of JSON for each thing everyone in the room should hear. So the whole of it is tested as it is
 // (`test/match_test.wac`).
 
-import { Zen, raceLead } from "../src/zen.wac";
+import { Zen, raceLead, racePoints } from "../src/zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
@@ -138,8 +138,8 @@ export struct Seat {
   /** V100(board) minus V100(empty), cached once per accepted placement. */
   f64 credit;
   f64 adjusted(this) { return (this.board.score as f64) + this.credit; }
-  f64 counted(this) { return this.adjusted() * this.handicap; }
-  i32 shown(this) { return this.counted().round() as~ i32; }
+  f64 counted(this) { return racePoints(this.adjusted(), this.handicap); }
+  i32 shown(this) { return (this.adjusted() * this.handicap).round() as~ i32; }
 }
 
 export struct Match {

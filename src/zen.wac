@@ -74,9 +74,13 @@ export struct Zen {
   f64 adjusted(this, Board b) { return (b.score as f64) + this.forecast(b) - this.empty; }
 }
 
-/** Signed gap in milliseconds at the leader's pace. A negative score must never
- * invert the gap or make the denominator vanish. Only the pace has a floor. */
+/** Only comparisons use the floor. Keep the signed value for display and analysis. */
+export f64 racePoints(f64 adjusted, f64 handicap) {
+  return adjusted > 0.0 ? adjusted * handicap : 0.0;
+}
+
+/** Signed gap in milliseconds, using each player's nonnegative race points. */
 export f64 raceLead(f64 ms, f64 left, f64 right, f64 leaderHandicap) {
   f64 ahead = left > right ? left : right;
-  return ms * (left - right) / ((ahead > 0.0 ? ahead : 0.0) + 1200.0 * leaderHandicap);
+  return ms * (left - right) / (ahead + 1200.0 * leaderHandicap);
 }

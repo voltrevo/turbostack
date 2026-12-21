@@ -32,7 +32,7 @@ export string test_room_zen_roundtrip() {
         for (i32 j = 0; j < m.out.len(); j++) { live.hear(m.out.get(j), now as~ f64); }
         m.out.clear();
         t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
-        t.ok(b.shown() == a.shown() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
+        t.ok(b.shown() == a.shown() && b.counted() == a.counted() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
         t.ok(b.scores.get(n - 1) == live.zen.adjusted(a.board), "correct board evaluated");
         if (n == 1) { t.ok(a.board.score == 0 && a.shown() != 0, "a placement without a clear scores"); }
         if (a.over) { t.ok(a.credit == 0.0 - live.zen.empty, "top-out has no continuation"); }
@@ -68,13 +68,47 @@ export string test_negative_lead_and_hold() {
   first.credit = -1200.0;
   second.board.score = 100;
   second.credit = -2500.0;
-  m.tick(COUNT_MS + 20000 as i64);
-  t.ok(m.leader == 0, "the higher signed score takes the lead");
-  m.tick(COUNT_MS + 29999 as i64);
-  t.ok(m.state == PLAYING, "hold is not complete");
-  m.tick(COUNT_MS + 30000 as i64);
-  t.ok(m.state == DONE && m.seats.get(0).place == 1, "race points decide the winner");
+  t.ok(first.shown() == -1200 && second.shown() == -2400, "analysis retains both signed scores");
+  m.tick(COUNT_MS + 60000 as i64);
+  t.ok(m.leader == -1 && m.leadOf(m.standing(), 60000 as i64) == 0.0, "two negatives are level");
+  first.credit = 0.0;
+  m.tick(COUNT_MS + 61000 as i64);
+  t.ok(m.leader == -1, "an empty board cannot lead a negative board");
+  first.credit = 600.0;
+  t.ok(m.leadOf(m.standing(), 60000 as i64) == 20000.0, "600 against a negative counts as 600 against zero");
+  m.tick(COUNT_MS + 62000 as i64);
+  t.ok(m.leader == 0, "a positive score can lead");
+  first.credit = -10.0;
+  m.tick(COUNT_MS + 71000 as i64);
+  t.ok(m.leader == -1, "dropping below zero breaks the hold");
+  first.credit = 600.0;
+  m.tick(COUNT_MS + 72000 as i64);
+  m.tick(COUNT_MS + 81999 as i64);
+  t.ok(m.state == PLAYING, "a fresh hold is needed");
+  m.tick(COUNT_MS + 82000 as i64);
+  t.ok(m.state == DONE && first.place == 1, "the full hold wins");
   t.ok(recordedScore("{\"score\":100,\"raceScore\":-1}") == -1, "negative stored score");
   t.ok(recordedScore("{\"score\":100}") == 100, "legacy result");
+  return t.report();
+}
+
+export string test_floor_for_final_places() {
+  Check t = Check.create();
+  Match m = Match.create(7);
+  m.join("a", "", "a");
+  m.join("b", "", "b");
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  auto a = m.seats.get(0);
+  auto b = m.seats.get(1);
+  a.credit = -100.0;
+  b.credit = -200.0;
+  a.scoredAt = 2000 as i64;
+  b.scoredAt = 1000 as i64;
+  a.over = true;
+  b.over = true;
+  m.tick(COUNT_MS + 3000 as i64);
+  t.ok(b.place == 1 && a.place == 2, "zero scores use the usual earlier-score tiebreak");
+  t.ok(a.shown() == -100 && b.shown() == -200, "placing does not overwrite the signed scores");
   return t.report();
 }
