@@ -1029,6 +1029,25 @@ static string STYLE = """
     .playing .boardcol > * { flex-shrink: 0; }
     .shell.analysis .panel { max-width: 34rem; }
   }
+  /* Keep the score near the landing area. Only the board shrinks to fit the remaining
+     height on phones. Leave room across the screen for the timer frame on both sides. */
+  .playing.local .boardwrap { order: -1; }
+  /* In vs AI give the pull the full width above the scores. Keep the lead description
+     available to screen readers without taking space on the card. */
+  .playing.local .match .scores { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 24px 24px; row-gap: 0; }
+  .playing.local .match .leadbar { grid-area: 1 / 1 / 2 / -1; }
+  .playing.local .match .say { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  @media (max-width: 759px) and (orientation: portrait) {
+    .playing.local .layout { grid-template-rows: minmax(0, 1fr); padding-block: 6px; }
+    .playing.local .boardcol { width: min(100%, 520px); height: 100%; justify-content: safe center; }
+    .playing.local .boardcol > * { flex: none; }
+    .playing.local .boardwrap { flex: 0 1 auto; min-height: 200px; height: min(160vw - 76px, 800px); margin: 9px 0; }
+    .playing.local .boardwrap canvas.board { height: 100%; }
+    .playing.local .boardwrap.ended { min-height: 365px; }
+  }
+  @media (orientation: landscape) and (max-height: 520px) {
+    .playing.local .hud, .playing.local .match { order: 4; }
+  }
   /* **A room's match, played**: the board as big as the screen lets it be and nothing over it. What the race is for
      now is said in the board's red zone; the others' boards are a strip under it, or beside it on a wide screen. One
      medal, for the place being raced for, sits on the corner of whoever leads for it and moves when that changes;
@@ -1534,7 +1553,7 @@ export async i32 main(Page page) {
   Element endHigher = endLevels.append("button");
   Element pieceLine = boardCol.append("div");
   pieceLine.attr("class", "piece");
-  // A match: the two scores and the lead between them, over the board, where a phone's player can see them.
+  // A match: the two scores and the lead between them, beside the playing area.
   Element matchRow = boardCol.insert("div", boardWrap);
   matchRow.attr("class", "match hidden");
   Element matchScores = matchRow.append("div");
@@ -3717,7 +3736,7 @@ export async i32 main(Page page) {
         bigClass = room.leader == room.you ? "bigcount win" : "bigcount lose";
       }
     }
-    string shellNow = "shell " + views[view] + (raceNow > 0 ? " race" : "") + (raceNow == 2 ? " watching" : "") + (raceNow > 0 && raceMenu ? " menu" : "");
+    string shellNow = "shell " + views[view] + (roomOn ? "" : " local") + (raceNow > 0 ? " race" : "") + (raceNow == 2 ? " watching" : "") + (raceNow > 0 && raceMenu ? " menu" : "");
     if (shellNow != shellShown) {
       shellShown = shellNow;
       main.attr("class", shellNow);
