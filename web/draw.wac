@@ -71,46 +71,61 @@ export Element svgPart(Element svg, string tag, string[] attrs) {
   return e;
 }
 
-/**
- * A match's scores over its time, into `svg`: each player's score as a step, rising when it was reached, to `endMs`,
- * on one axis from 0 to the highest final score; each line named at its end, and the axis's ends labelled. The lines
- * take `RACE_COLOURS` in turn, and the names at their ends are kept apart where the ends are close.
- */
+/** Shared by the trace and the replay cursor. */
+export f64 raceX(f64 w, f64 span, f64 ms) {
+  f64 right = w - (w > 400.0 ? 74.0 : 56.0);
+  return 43.0 + (right - 43.0) * (ms < 0.0 ? 0.0 : (ms > span ? span : ms)) / span;
+}
+
+/** Board-adjusted scores after each placement, including a common empty start and signed extrema. */
 export void drawRace(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] times, f64 endMs, f64 w, f64 h) {
   while (svg.kids.len() > 0) { svg.kidAt(0).remove(); }
-  f64 left = 4.0;
-  f64 right = w - 28.0 - (names.len() > 2 ? 36.0 : 0.0);
-  f64 top = 16.0;
-  f64 bottom = h - 18.0;
+  f64 left = raceX(w, 1.0, 0.0);
+  f64 right = raceX(w, 1.0, 1.0);
+  f64 top = 10.0;
+  f64 bottom = h - 21.0;
   svg.attr("width", px(w));
   svg.attr("height", px(h));
   svg.attr("role", "img");
-  i32 most = 1;
+  i32 least = 0;
+  i32 most = 0;
   string label = "";
   i32[] last = i32[].filled(names.len(), 0);
   for (i32 side = 0; side < names.len(); side++) {
-    last[side] = scores[side].len() == 0 ? 0 : scores[side].get(scores[side].len() - 1);
-    if (last[side] > most) { most = last[side]; }
-    label += (side > 0 ? ", " : "") + "\{names[side]} \{thousands(last[side])}";
+    if (scores[side].len() == 0) { continue; }
+    last[side] = scores[side].get(scores[side].len() - 1);
+    for (i32 k = 0; k < scores[side].len(); k++) {
+      i32 v = scores[side].get(k);
+      if (v > most) { most = v; }
+      if (v < least) { least = v; }
+    }
+    label += (label.len() > 0 ? ", " : "") + "\{names[side]} \{thousands(last[side])}";
   }
   f64 span = endMs > 1.0 ? endMs : 1.0;
-  svg.attr("aria-label", "Scores over the match: " + label + ", over \{whole(span / 1000.0)} seconds");
+  svg.attr("aria-label", "Board-adjusted scores at horizon 100: " + label + ", over \{whole(span / 1000.0)} seconds");
   string ink = "#b9bcc4";
-  // The axis: a faint top line at the highest score, the baseline, and their labels.
-  svgPart(svg, "line", ["x1", px(left), "y1", px(top), "x2", px(right), "y2", px(top), "stroke", "rgba(232, 236, 241, .15)", "stroke-dasharray", "3 3"]);
-  svgPart(svg, "line", ["x1", px(left), "y1", px(bottom), "x2", px(right), "y2", px(bottom), "stroke", "rgba(232, 236, 241, .3)"]);
-  svgPart(svg, "text", ["x", px(left), "y", px(top - 4.0), "fill", ink, "font-size", "11"]).text(thousands(most));
+  if (most == least) { most = 1; least = -1; }
+  f64 scale = (bottom - top) / ((most - least) as f64);
+  f64 zero = top + scale * (most as f64);
+  for (i32 tick in [most, least]) {
+    f64 y = zero - scale * (tick as f64);
+    if (y > zero - 13.0 && y < zero + 13.0) { continue; }
+    svgPart(svg, "line", ["x1", px(left), "y1", px(y), "x2", px(right), "y2", px(y), "stroke", "rgba(232,236,241,.2)", "stroke-dasharray", "3 3"]);
+    svgPart(svg, "text", ["x", px(left - 4.0), "y", px(y + 4.0), "fill", ink, "font-size", "10", "text-anchor", "end"]).text(thousands(tick));
+  }
+  svgPart(svg, "line", ["x1", px(left), "y1", px(zero), "x2", px(right), "y2", px(zero), "stroke", "#858c99"]);
+  svgPart(svg, "text", ["x", px(left - 4.0), "y", px(zero + 4.0), "fill", ink, "font-size", "10", "text-anchor", "end"]).text("0");
   svgPart(svg, "text", ["x", px(left), "y", px(bottom + 13.0), "fill", ink, "font-size", "11"]).text("0 s");
   svgPart(svg, "text", ["x", px(right), "y", px(bottom + 13.0), "fill", ink, "font-size", "11", "text-anchor", "end"]).text("\{whole(span / 1000.0)} s");
   f64[] ends = f64[].filled(names.len(), 0.0);
   for (i32 side = 0; side < names.len(); side++) {
-    f64 lastY = bottom;
-    string points = "\{px(left)},\{px(bottom)}";
+    if (scores[side].len() == 0) { continue; }
+    f64 lastY = zero;
+    string points = "\{px(left)},\{px(zero)}";
     for (i32 k = 0; k < scores[side].len(); k++) {
-      f64 x = left + (right - left) * times[side].get(k) / span;
-      if (x > right) { x = right; }
-      f64 y = bottom - (bottom - top) * (scores[side].get(k) as f64) / (most as f64);
-      points += " \{px(x)},\{px(lastY)} \{px(x)},\{px(y)}";
+      f64 x = raceX(w, span, times[side].get(k));
+      f64 y = zero - scale * (scores[side].get(k) as f64);
+      points += " \{px(x)},\{px(y)}";
       lastY = y;
     }
     points += " \{px(right)},\{px(lastY)}";
@@ -120,12 +135,19 @@ export void drawRace(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] 
   }
   // The names at the lines' ends, from the top down, each at least a line below the one above it.
   bool[] done = bool[].filled(names.len(), false);
+  i32 visible = 0;
+  for (i32 i = 0; i < names.len(); i++) {
+    done[i] = scores[i].len() == 0;
+    if (!done[i]) { visible++; }
+  }
   f64 floor = 0.0 - 100.0;
-  for (i32 n = 0; n < names.len(); n++) {
+  for (i32 n = 0; n < visible; n++) {
     i32 next = -1;
     for (i32 side = 0; side < names.len(); side++) { if (!done[side] && (next < 0 || ends[side] < ends[next])) { next = side; } }
     done[next] = true;
     f64 y = ends[next] < floor + 12.0 ? floor + 12.0 : ends[next];
+    f64 limit = bottom - 12.0 * ((visible - n - 1) as f64);
+    if (y > limit) { y = limit; }
     floor = y;
     svgPart(svg, "text", ["x", px(right + 4.0), "y", px(y + 4.0), "fill", RACE_COLOURS[next % RACE_COLOURS.len()], "font-size", "11", "font-weight", "600"]).text(names[next]);
   }

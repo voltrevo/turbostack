@@ -98,6 +98,7 @@ import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
 import { dualWeights } from "./dualweights.wac";
+import { ZEN_NOTE } from "./zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf, unbase64 } from "./judge.wac";
 import { ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
@@ -183,6 +184,43 @@ struct Move {
   f64 at;
   /** The dealer's state once this move's piece was dealt: taking the move back deals on from here. */
   i32 dealt;
+}
+
+/** Use the authoritative room replay for everyone, including the player after a reconnect. */
+void plotScores(Element svg, f64 width, bool roomOn, RoomView room, f64 roomMs, Vec<Move> moves,
+                i32 aiLevel, Vec<i32> aiScores, Vec<f64> aiTimes, f64 matchMs) {
+  if (roomOn) {
+    // Everyone's score over the match, you first.
+    i32[] order = room.ranked();
+    string[] who = string[].filled(order.len(), "");
+    Vec<i32>[] sc = Vec<i32>[].filled(order.len(), Vec.create());
+    Vec<f64>[] tm = Vec<f64>[].filled(order.len(), Vec.create());
+    i32 at = room.you >= 0 ? 1 : 0;
+    for (i32 seat in order) {
+      i32 slot = seat == room.you ? 0 : at;
+      if (seat != room.you) { at++; }
+      string name = nameOf(room.seats.get(seat));
+      who[slot] = seat == room.you ? "You" : name.slice(0, name.len() < 6 ? name.len() : 6);
+      sc[slot] = room.seats.get(seat).countedScores();
+      tm[slot] = room.seats.get(seat).times;
+    }
+    drawRace(svg, who, sc, tm, roomMs, width, 132.0);
+    return;
+  }
+  Vec<i32> scores = Vec.create();
+  Vec<f64> times = Vec.create();
+  f64 end = 0.0;
+  for (i32 i = 0; i < moves.len(); i++) {
+    Move m = moves.get(i);
+    scores.push(whole(room.zen.adjusted(m.cs[m.choice])));
+    times.push(m.at);
+    end = m.at;
+  }
+  if (aiLevel >= 0) {
+    drawRace(svg, ["You", "AI"], [scores, aiScores], [times, aiTimes], matchMs, width, 132.0);
+  } else {
+    drawRace(svg, ["You"], [scores], [times], end, width, 132.0);
+  }
 }
 
 /** The value the judge goes by: looking ahead where it did, greedy where it did not. */
@@ -682,7 +720,7 @@ static string STYLE = """
   .endcard h3.great { color: #4cc38a; } .endcard h3.awful { color: #ef6b63; }
   .endcard p { margin: 0 0 10px; font-size: .9rem; color: #b9bcc4; font-variant-numeric: tabular-nums; }
   .endcard svg { display: block; margin: 0 auto 10px; overflow: visible; }
-  .endcard svg.hidden { display: none; }
+  .endcard p.hidden, .endcard svg.hidden { display: none; }
   .endcard button { width: 100%; }
   .endcard .levels { display: flex; gap: 8px; margin-top: 8px; }
   .endcard .levels button { min-height: 34px; font-size: .82rem; font-weight: 500; padding: 0 8px; background: transparent;
@@ -947,6 +985,11 @@ static string STYLE = """
   .tabs button:last-child::before { background: linear-gradient(currentColor,currentColor) 0 3px / 100% 2px,
     linear-gradient(currentColor,currentColor) 0 11px / 100% 2px, radial-gradient(circle at 4px 4px,currentColor 3px,transparent 3px),
     radial-gradient(circle at 12px 12px,currentColor 3px,transparent 3px); background-repeat: no-repeat; }
+  .progressplot, .racebox { container-type: inline-size; overflow-x: auto; }
+  .progressplot svg, .racebox svg { display: block; margin: 8px auto; background: #192835; border-radius: 8px; }
+  @container (max-width: 339px) { .progressplot svg, .racebox svg { zoom: .85; } }
+  @container (max-width: 289px) { .progressplot svg, .racebox svg { zoom: .72; } }
+  @container (min-width: 405px) { .progressplot svg, .racebox svg { zoom: 1.18; } }
   .shell.analysis .layout { grid-template-columns: minmax(0, 1fr); }
   .analysis .boardcol, .playing .view-title { display: none; }
   @media (max-width: 759px) {
@@ -1474,6 +1517,9 @@ export async i32 main(Page page) {
   Element endTitle = endCard.append("h3");
   Element endLine = endCard.append("p");
   // A match's two scores over its time, drawn in pixels: wac-web writes only lower-case attributes, so no `viewBox`.
+  Element endCaption = endCard.append("p");
+  endCaption.attr("class", "hidden");
+  endCaption.text("Board-adjusted score · 100 pieces");
   Element endGraph = endCard.append("svg");
   endGraph.attr("class", "hidden");
   Element endReview = endCard.append("div");
@@ -1515,6 +1561,14 @@ export async i32 main(Page page) {
   Element viewTitle = panel.append("h1");
   viewTitle.attr("class", "view-title");
   viewTitle.text("Analysis");
+  Element progressCard = panel.append("section");
+  progressCard.attr("class", "card progressplot hidden");
+  progressCard.append("h2").text("Board-adjusted score");
+  Element progressGraph = progressCard.append("svg");
+  Element progressNote = progressCard.append("p");
+  progressNote.attr("class", "note");
+  progressNote.text(ZEN_NOTE);
+  i32 plotted = -1;
   // A room: the others in it, each with their board, best first.
   Element roomCard = panel.append("section");
   roomCard.attr("class", "card hidden");
@@ -2570,8 +2624,6 @@ export async i32 main(Page page) {
   f64 startedNow = 0.0;
   string aiLog = "";
   f64 aiDue = 0.0;
-  Vec<i32> youScores = Vec.create();
-  Vec<f64> youTimes = Vec.create();
   Vec<i32> aiScores = Vec.create();
   Vec<f64> aiTimes = Vec.create();
   f64 leadMs = 0.0;
@@ -2901,8 +2953,7 @@ export async i32 main(Page page) {
       aiCount = 0;
       matchMs = 0.0;
       aiDue = aiLevel >= 0 ? pieceMs(aiLevel) : 0.0;
-      youScores = Vec.create();
-      youTimes = Vec.create();
+      plotted = -1;
       aiScores = Vec.create();
       aiTimes = Vec.create();
       leadMs = 0.0;
@@ -3219,19 +3270,12 @@ export async i32 main(Page page) {
         aiLog += (aiLog.len() > 0 ? "," : "") + "\{aiAnswer},\{whole(matchMs)}";
         aiColours = coloured(aiColours, aiAps[aiAnswer], aiPiece);
         aiBoard = aiBoard.after(aiAps[aiAnswer]);
+        aiScores.push(whole(room.zen.adjusted(aiBoard)));
+        aiTimes.push(matchMs);
         aiCount++;
         aiWaiting = false;
         if (aiBoard.finished) { aiOver = true; }
         aiDrawn = false;
-      }
-      // Each score as it is first reached, for the graph after the match; then the lead.
-      if (board.score > (youScores.len() == 0 ? 0 : youScores.get(youScores.len() - 1))) {
-        youScores.push(board.score);
-        youTimes.push(matchMs);
-      }
-      if (aiBoard.score > (aiScores.len() == 0 ? 0 : aiScores.get(aiScores.len() - 1))) {
-        aiScores.push(aiBoard.score);
-        aiTimes.push(matchMs);
       }
       i32 lead = board.score - aiBoard.score;
       // The gap, at the leader's average pace (its score, a tetris more, over the time so far).
@@ -3656,6 +3700,22 @@ export async i32 main(Page page) {
     i32 endNow = !over ? 0 : (aiLevel >= 0 && winner == 0 ? 1 : 2);
     // In a room: topped out with the match still on (1), placed with it still on (3), and the match over (2).
     if (roomOn) { endNow = room.state == DONE ? 2 : (!over ? 0 : (myPlace > 0 ? 3 : 1)); }
+    // Build the analysis plot only while visible, and once per change in the replay.
+    if (view == 1) {
+      i32 samples = moves.len() + aiScores.len();
+      if (roomOn) {
+        samples = 0;
+        for (i32 i = 0; i < room.seats.len(); i++) { samples += room.seats.get(i).count; }
+      }
+      if (samples != plotted) {
+        plotted = samples;
+        progressCard.attr("class", samples > 0 ? "card progressplot" : "card progressplot hidden");
+        if (samples > 0) { plotScores(progressGraph, 340.0, roomOn, room, roomMs, moves, aiLevel, aiScores, aiTimes, matchMs); }
+      }
+    } else if (plotted >= 0) {
+      plotted = -1;
+      progressCard.attr("class", "card progressplot hidden");
+    }
     bool endHost = roomOn && room.you >= 0 && room.you == room.host;
     if (endNow != endShown || endHost != endHosting) {
       endShown = endNow;
@@ -3699,29 +3759,10 @@ export async i32 main(Page page) {
       endTitle.text(title);
       endTitle.attr("class", mood);
       endLine.text(said);
-      if (endNow == 2 && roomOn) {
-        // Everyone's score over the match, you first.
-        i32[] order = room.ranked();
-        string[] who = string[].filled(order.len(), "");
-        Vec<i32>[] sc = Vec<i32>[].filled(order.len(), Vec.create());
-        Vec<f64>[] tm = Vec<f64>[].filled(order.len(), Vec.create());
-        i32 at = room.you >= 0 ? 1 : 0;
-        for (i32 seat in order) {
-          i32 slot = seat == room.you ? 0 : at;
-          if (seat != room.you) { at++; }
-          string name = nameOf(room.seats.get(seat));
-          who[slot] = seat == room.you ? "You" : name.slice(0, name.len() < 6 ? name.len() : 6);
-          sc[slot] = room.seats.get(seat).countedScores();
-          tm[slot] = room.seats.get(seat).times;
-        }
-        drawRace(endGraph, who, sc, tm, roomMs, 250.0, 116.0);
-        endGraph.attr("class", "");
-      } else if (endNow == 2 && aiLevel >= 0) {
-        drawRace(endGraph, ["You", "AI"], [youScores, aiScores], [youTimes, aiTimes], matchMs, 250.0, 116.0);
-        endGraph.attr("class", "");
-      } else {
-        endGraph.attr("class", "hidden");
-      }
+      bool showGraph = endNow == 2 && (roomOn || aiLevel >= 0);
+      endCaption.attr("class", showGraph ? "" : "hidden");
+      endGraph.attr("class", showGraph ? "" : "hidden");
+      if (showGraph) { plotScores(endGraph, 250.0, roomOn, room, roomMs, moves, aiLevel, aiScores, aiTimes, matchMs); }
       bool levelled = !roomOn && (aiLevel >= 0 || timerOn);
       // A finished room's natural next thing is another match: its host's to call, and the others wait or leave.
       endNew.text(roomOn ? (endNow == 2 && endHost ? "Rematch" : "Leave the room") : "New game");

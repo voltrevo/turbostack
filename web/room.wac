@@ -7,6 +7,7 @@
 // match's time moves this one on to it, never back, and between lines it runs on the page's.
 
 import { json.parse, json.JsonValue } from "wac";
+import { Zen } from "./zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { cellsOf, coloured } from "./draw.wac";
@@ -34,8 +35,10 @@ export struct Rival {
   Board board;
   u8[] colours;
   i32 count;
-  /** Each score as it was first reached, and when, for the graph. */
-  Vec<i32> scores;
+  /** Official tiebreak clock, independent of the graph. */
+  f64 lastScored;
+  Zen zen;
+  Vec<f64> scores;
   Vec<f64> times;
   /** Whether what is drawn of them is out of date. */
   bool stale;
@@ -52,8 +55,8 @@ export struct Rival {
   i32 aimFor;
   Placement[] aimPs;
 
-  Rival named(string name, bool here) {
-    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, Vec.create(), Vec.create(), true, 1.0, 0, 0, 0, i32[](), 0, Placement[]());
+  Rival named(Zen zen, string name, bool here) {
+    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0.0, zen, Vec.create(), Vec.create(), true, 1.0, 0, 0, 0, i32[](), 0, Placement[]());
   }
 
   /** Their score as the race counts it. */
@@ -62,10 +65,10 @@ export struct Rival {
   /** That as a whole number, to show. */
   i32 shown(this) { return this.counted().round() as~ i32; }
 
-  /** Each score of `scores` as the race counted it. */
+  /** Apply the race handicap to the whole board-adjusted score. */
   Vec<i32> countedScores(this) {
     Vec<i32> out = Vec.create();
-    for (i32 i = 0; i < this.scores.len(); i++) { out.push(((this.scores.get(i) as f64) * this.handicap).round() as~ i32); }
+    for (i32 i = 0; i < this.scores.len(); i++) { out.push((this.scores.get(i) * this.handicap).round() as~ i32); }
     return out;
   }
 
@@ -82,10 +85,9 @@ export struct Rival {
     this.board.linesMax = this.board.linesCleared + 130;
     this.count++;
     this.aimCells = i32[]();
-    if (this.board.score > before) {
-      this.scores.push(this.board.score);
-      this.times.push(ms);
-    }
+    if (this.board.score > before) { this.lastScored = ms; }
+    this.scores.push(this.zen.adjusted(this.board));
+    this.times.push(ms);
     this.stale = true;
   }
 
@@ -106,7 +108,7 @@ export struct Rival {
   /** The cells to draw their aim in: none once their game is over. */
   i32[] aiming(this) { return this.over || this.place > 0 ? i32[]() : this.aimCells; }
 
-  f64 scoredAt(this) { return this.times.len() == 0 ? 0.0 : this.times.get(this.times.len() - 1); }
+  f64 scoredAt(this) { return this.lastScored; }
 }
 
 /**
@@ -187,8 +189,10 @@ export struct RoomView {
   /** The handicaps the room suggests, a seat each, or none. */
   f64[] suggest;
 
+  Zen zen;
+
   RoomView create() {
-    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), true, Vec.create(), 0, 0, f64[]());
+    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), true, Vec.create(), 0, 0, f64[](), Zen.create());
   }
 
   /** The match's clock at the page's time `now`. */
@@ -274,7 +278,7 @@ export struct RoomView {
       auto seats = v.member("seats")?.array();
       for (i32 i = 0; seats is not null && i < seats!.len(); i++) {
         JsonValue s = seats!.get(i);
-        Rival r = Rival.named(s.member("name")?.text() ?? "", s.member("here")?.boolean() ?? false);
+        Rival r = Rival.named(this.zen, s.member("name")?.text() ?? "", s.member("here")?.boolean() ?? false);
         auto moves = s.member("moves")?.array();
         for (i32 m = 0; moves is not null && m + 4 < moves!.len(); m += 5) {
           r.played(m / 5 + 1, intOf(moves!.get(m), -1), intOf(moves!.get(m + 1), 0), intOf(moves!.get(m + 2), 0), intOf(moves!.get(m + 3), 0),
@@ -306,7 +310,7 @@ export struct RoomView {
       // Before the start seats come and go, and nobody has a board yet; after it, only who is connected changes.
       if (seats!.len() != this.seats.len()) {
         this.seats = Vec.create();
-        for (i32 i = 0; i < seats!.len(); i++) { this.seats.push(Rival.named("", false)); }
+        for (i32 i = 0; i < seats!.len(); i++) { this.seats.push(Rival.named(this.zen, "", false)); }
       }
       for (i32 i = 0; i < seats!.len(); i++) {
         Rival r = this.seats.get(i);
