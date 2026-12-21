@@ -15,7 +15,6 @@ import { cellsOf, coloured } from "./draw.wac";
 /** The lead that wins a place, in time, how long it must be held, and the tetris each score counts more. */
 export static f64 LEAD_MS = 20000.0;
 export static f64 HOLD_MS = 10000.0;
-export static f64 LEAD_BONUS = 1200.0;
 
 /** A room's state, as the server numbers it; `UNHEARD` before it has said anything. */
 export static i32 UNHEARD = -1;

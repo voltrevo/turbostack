@@ -1624,11 +1624,11 @@ async Response replay(Sys sys, Config c, Request r) {
   if (!named || id.len() == 0 || await deleted(sys, c, id)) { return text(404, "There is no such game."); }
   string dir = playerDir(c, id);
   string[] rows = await lines(sys, dir + "/" + name + ".jsonl");
-  if (rows.len() == 0) { return text(404, "There is no such game."); }
   string body = "";
   for (string row in rows) { body += row + "\n"; }
   string[] ai = await lines(sys, dir + "/" + name + ".ai.json");
   if (ai.len() > 0) { body += ai[0] + "\n"; }
+  if (body.len() == 0) { return text(404, "There is no such game."); }
   return Response(200, "application/x-ndjson", body.toBytes(), string[]());
 }
 
@@ -1718,6 +1718,16 @@ async Response aiMatch(Sys sys, Config c, Request r, string id, i64 now) {
       || score < 0 as i64 || ai < 0 as i64 || cleared < 0 as i64 || tetrises < 0 as i64 || pieces < 0 as i64) {
     return text(400, "A match names its start, seed, level and result, and both scores.");
   }
+  // Raw points remain nonnegative. New clients also report both signed race
+  // scores, including -1, which wholeOf uses as its invalid-number sentinel.
+  string race = "";
+  if (v.member("raceScore") is not null || v.member("aiRaceScore") is not null) {
+    for (string key in ["raceScore", "aiRaceScore"]) {
+      auto value = v.member(key)?.number();
+      if (value is null || value! != ((value! as~ i32) as f64)) { return text(400, "Expected two integer race scores."); }
+      race += ",\"\{key}\":\{value! as~ i32}";
+    }
+  }
   string dir = playerDir(c, id);
   string[] history = await lines(sys, dir + "/history.jsonl");
   for (string row in history) {
@@ -1732,7 +1742,7 @@ async Response aiMatch(Sys sys, Config c, Request r, string id, i64 now) {
   if (log.len() > 0) { await sys.files().writeFile(dir + "/\{start}-\{seed}.ai.json", ("{\"ai\":\"" + log + "\"}\n").toBytes()); }
   await appended(sys, dir + "/history.jsonl",
                  "{\"start\":\{start},\"seed\":\{seed},\"end\":\{now},\"how\":\"ai\",\"level\":\{level},\"won\":\{won},\"pieces\":\{pieces}"
-                 + ",\"score\":\{score},\"ai\":\{ai},\"lines\":\{cleared},\"tetrises\":\{tetrises}}\n");
+                 + race + ",\"score\":\{score},\"ai\":\{ai},\"lines\":\{cleared},\"tetrises\":\{tetrises}}\n");
   await resized(sys, c, dir);
   return empty(string[]());
 }
