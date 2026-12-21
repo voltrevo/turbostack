@@ -1,0 +1,36 @@
+import { Check } from "./check.wac";
+import { Board } from "../src/board.wac";
+import { Zen } from "../src/zen.wac";
+import { RaceSide } from "../web/airace.wac";
+import { recordedScore, recordedAiScore } from "../web/lines.wac";
+
+export string test_ai_match_counts_board_value() {
+  Check t = Check.create();
+  Zen z = Zen.create();
+  RaceSide human = RaceSide.empty();
+  RaceSide ai = RaceSide.empty();
+  Board b = Board.empty(130);
+  for (i32 i = 6; i < 10; i++) { b.flip(19, i); }
+  ai.placed(z, b, 900.0);
+  t.ok(b.score == 0 && ai.shown() == 244, "AI earns board credit before a clear");
+  t.ok(human.lead(ai, 120000.0) < -20000.0, "AI reaches the lead threshold on board credit alone");
+  human.placed(z, b, 1000.0);
+  t.ok(human.lead(ai, 120000.0) == 0.0 && human.result(ai) == -1, "same board, earlier score breaks a final tie");
+  b.flip(4, 0);
+  b.score = 100;
+  human.placed(z, b, 2000.0);
+  t.ok(human.shown() == -6214 && human.counted() == 0.0, "signed top-out retained");
+  t.ok(human.result(ai) == -1, "raw points cannot beat higher race points");
+  ai.placed(z, b, 2000.0);
+  t.ok(human.lead(ai, 120000.0) == 0.0 && human.result(ai) == 2, "simultaneous zero tie is a draw");
+  return t.report();
+}
+
+export string test_ai_history_score_versions() {
+  Check t = Check.create();
+  string old = "{\"score\":1200,\"ai\":300}";
+  string current = "{\"score\":1200,\"ai\":300,\"raceScore\":-1,\"aiRaceScore\":-900}";
+  t.ok(recordedScore(old) == 1200 && recordedAiScore(old) == 300, "old games retain original results");
+  t.ok(recordedScore(current) == -1 && recordedAiScore(current) == -900, "new results are signed on both sides");
+  return t.report();
+}

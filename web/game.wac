@@ -44,7 +44,7 @@
 //
 // **A match against the AI** (the Mode menu): both play the same pieces, each on their own board, with no timer, and
 // whoever leads by 20 seconds, and keeps that for ten seconds running, wins. A lead is measured in time, at the
-// leader's average pace over the match: the gap in points, over the points a second the leader has scored on average.
+// leader's average pace, using the same Zen #38 scores and zero floor as rooms.
 // Each side's score counts a tetris more for this, so an early lead of a few lines is worth few seconds. The AI chooses as the judge does, looking a piece ahead from its three best, in a
 // worker of its own so the page never waits for it (`modelWorker`), and places a piece every timer cycle of its NES
 // level, so its difficulty is its level; hints are off. It is told 130 lines remain, whatever it has cleared: the model plays
@@ -99,12 +99,13 @@ import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
 import { dualWeights } from "./dualweights.wac";
+import { RaceSide } from "./airace.wac";
 import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
-import { recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
-import { COUNTING, DONE, HOLD_MS, LEAD_BONUS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
+import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
 import { RATE, landing, tick, clearing, bell, droop, fall, win, music } from "./sounds.wac";
 
 /** Pixels per cell on the board, and on the small board that shows a move judged. */
@@ -585,7 +586,7 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     }
     if (how == "ai") {
       i32 won = whole(numberIn(row, "won"));
-      entry.appendText(" to \{thousands(whole(numberIn(row, "ai")))} · " + (won == 1 ? "won" : (won == 2 ? "drew" : "lost")) + " · \{whole(numberIn(row, "lines"))} lines");
+      entry.appendText(" to \{thousands(recordedAiScore(row))} · " + (won == 1 ? "won" : (won == 2 ? "drew" : "lost")) + " · \{whole(numberIn(row, "lines"))} lines");
       Element against = entry.append("span");
       against.text("against the AI at level \{whole(numberIn(row, "level"))} · " + ago(now - numberIn(row, "end")) + " · ");
       reviewButton(against, "g-\{whole64(numberIn(row, "start"))}-\{whole(numberIn(row, "seed"))}", "review", review);
@@ -1739,7 +1740,7 @@ export async i32 main(Page page) {
   choices.attr("class", "choices");
   Element[] starts = Element[].filled(modeNames.len(), choices);
   i32[] icons = [6, 0, 1, 4];
-  string[] descriptions = ["Play at your own pace.", "Beat the clock with three lives.", "Race on the same pieces.", "Play with up to seven friends."];
+  string[] descriptions = ["Play at your own pace.", "Beat the clock with three lives.", "Race on the same pieces with board-adjusted scores.", "Play with up to seven friends."];
   for (i32 x = 0; x < modeNames.len(); x++) {
     Element option = choices.append("button");
     starts[x] = option;
@@ -2623,6 +2624,9 @@ export async i32 main(Page page) {
   // The page's clock when the game began, and the AI's moves in a match, each its placement and when: kept with the
   // match so it can be played back.
   f64 startedNow = 0.0;
+  RaceSide humanRace = RaceSide.empty();
+  RaceSide aiRace = RaceSide.empty();
+  string aiRecord = "";
   string aiLog = "";
   f64 aiDue = 0.0;
   Vec<i32> aiScores = Vec.create();
@@ -2633,6 +2637,7 @@ export async i32 main(Page page) {
   i32 winner = 0;
   bool aiDrawn = true;
   bool aiTold = false;
+  string aiFinish = "";
   // Whether the room has said which seat is this page's, or that none is, since its socket opened.
   bool roomSeated = false;
   // What the room's host has asked of it: a seat's handicap, an answer to the handicaps it suggests ("apply", "never",
@@ -2972,6 +2977,7 @@ export async i32 main(Page page) {
       matchRow.attr("class", aiLevel >= 0 || roomOn ? "match" : "match hidden");
       boardCol.attr("class", aiLevel >= 0 || roomOn ? "boardcol vs" : "boardcol");
       aiTold = false;
+      aiFinish = "";
       over = false;
       outOfTime = false;
       lives = LIVES;
@@ -2985,6 +2991,9 @@ export async i32 main(Page page) {
       lines = Vec.create();
       started = (await page.sys.clock().nowMillis()).orElse(0 as i64);
       startedNow = page.now();
+      humanRace = RaceSide.empty();
+      aiRace = RaceSide.empty();
+      aiRecord = "";
       aiLog = "";
       file = "turbostack-\{started}-\{seed}.jsonl";
       ps = Placement[]();
@@ -3271,34 +3280,46 @@ export async i32 main(Page page) {
         aiLog += (aiLog.len() > 0 ? "," : "") + "\{aiAnswer},\{whole(matchMs)}";
         aiColours = coloured(aiColours, aiAps[aiAnswer], aiPiece);
         aiBoard = aiBoard.after(aiAps[aiAnswer]);
-        aiScores.push(whole(room.zen.adjusted(aiBoard)));
+        aiRace.placed(room.zen, aiBoard, matchMs);
+        aiScores.push(aiRace.shown());
         aiTimes.push(matchMs);
         aiCount++;
         aiWaiting = false;
         if (aiBoard.finished) { aiOver = true; }
         aiDrawn = false;
       }
-      i32 lead = board.score - aiBoard.score;
-      // The gap, at the leader's average pace (its score, a tetris more, over the time so far).
-      f64 youCounted = (board.score as f64) + LEAD_BONUS;
-      f64 aiCounted = (aiBoard.score as f64) + LEAD_BONUS;
-      leadMs = matchMs * (youCounted - aiCounted) / (youCounted > aiCounted ? youCounted : aiCounted);
+      leadMs = humanRace.lead(aiRace, matchMs);
       i32 holder = leadMs >= LEAD_MS ? 1 : (leadMs <= 0.0 - LEAD_MS ? -1 : 0);
       if (holder != leader) {
         leader = holder;
         leadSince = matchMs;
       }
-      if (leader != 0 && matchMs - leadSince >= HOLD_MS) { winner = leader; }
+      if (leader != 0 && matchMs - leadSince >= HOLD_MS) {
+        winner = leader;
+        aiFinish = "20 s ahead for 10 s";
+      }
       // Both games over with no winner yet: the scores can no longer change, so the higher wins.
-      if (winner == 0 && over && aiOver) { winner = lead > 0 ? 1 : (lead < 0 ? -1 : 2); }
+      if (winner == 0 && over && aiOver) {
+        winner = humanRace.result(aiRace);
+        aiFinish = humanRace.counted() == aiRace.counted() ? "earlier score broke the tie" : "ahead at the end";
+      }
       if (winner != 0) {
         if (!over) {
           over = true;
           ps = Placement[]();
         }
+        string result = "\"level\":\{aiLevel},\"won\":\{winner < 0 ? 0 : winner},\"raceScore\":\{humanRace.shown()},\"aiRaceScore\":\{aiRace.shown()}";
+        // A local replay needs both players even without an account. Later judge
+        // completions rewrite the moves file and must keep this final row.
+        aiRecord = "{\"ai\":\"" + aiLog + "\"," + result + "}\n";
+        if (canSave) {
+          string saved = "";
+          for (i32 x = 0; x < lines.len(); x++) { saved += lines.get(x) + "\n"; }
+          if (!(await page.sys.writeFile(file, (saved + aiRecord).toBytes())).isOk()) { canSave = false; }
+        }
         if (onServer && sharing && !aiTold) {
           aiTold = true;
-          tellAiMatch(origin.ok()!, "{\"start\":\{started},\"seed\":\{gameSeed},\"level\":\{aiLevel},\"won\":\{winner < 0 ? 0 : winner}"
+          tellAiMatch(origin.ok()!, "{\"start\":\{started},\"seed\":\{gameSeed}," + result
                       + ",\"score\":\{board.score},\"ai\":\{aiBoard.score},\"lines\":\{board.linesCleared},\"tetrises\":\{board.tetrises},\"pieces\":\{moves.len()}"
                       + (aiLog.len() < 12000 ? ",\"log\":\"" + aiLog + "\"" : "") + "}",
                       () => { historyAsked = true; });
@@ -3313,13 +3334,13 @@ export async i32 main(Page page) {
       if (!aiDrawn) {
         aiDrawn = true;
         aiCanvas.pixels(10 * SMALL, ROWS * SMALL, render(aiColours, SMALL, 0, i32[](), i32[](), i32[](), false, false));
-        aiScoreDd.text(thousands(aiBoard.score));
+        aiScoreDd.text(thousands(aiRace.shown()));
         aiLinesDd.text("\{aiBoard.linesCleared}");
         aiPiecesDd.text("\{aiCount}" + (aiOver ? " · over" : ""));
       }
-      i32 lead = board.score - aiBoard.score;
-      matchYou.text("You \{thousands(board.score)}");
-      matchAi.text("AI \{thousands(aiBoard.score)}");
+      f64 lead = humanRace.counted() - aiRace.counted();
+      matchYou.text("You \{thousands(humanRace.shown())}");
+      matchAi.text("AI \{thousands(aiRace.shown())}");
       f64 share = leadMs / LEAD_MS;
       if (share > 1.0) { share = 1.0; }
       if (share < -1.0) { share = -1.0; }
@@ -3330,16 +3351,15 @@ export async i32 main(Page page) {
       leadFill.attr("style", fillAt + "; width: \{(10.0 * half).floor() / 10.0}%; background: " + pull);
       leadBall.attr("style", "left: \{(10.0 * (share >= 0.0 ? 50.0 - half : 50.0 + half)).floor() / 10.0}%; background: " + pull);
       string by = "\{((leadMs < 0.0 ? 0.0 - leadMs : leadMs) / 100.0).floor() / 10.0} s";
-      if (winner == 1) { matchSay.text(over && aiOver ? "You won: ahead at the end." : "You won: 20 s ahead for 10 s."); }
-      else if (winner == -1) { matchSay.text(over && aiOver ? "The AI won: ahead at the end." : "The AI won: 20 s ahead for 10 s."); }
+      if (winner == 1 || winner == -1) { matchSay.text((winner == 1 ? "You won" : "The AI won") + " · " + aiFinish); }
       else if (winner == 2) { matchSay.text("Level at the end: a draw."); }
       else if (leader != 0) {
         f64 left = (HOLD_MS - (matchMs - leadSince)) / 1000.0;
         matchSay.text((leader == 1 ? "You lead by \{by} · hold it " : "AI leads by \{by} · it wins in ") + "\{(left * 10.0).ceil() / 10.0} s");
-      } else if (lead == 0) {
+      } else if (lead == 0.0) {
         matchSay.text("Level · lead by 20 s for 10 s to win");
       } else {
-        matchSay.text((lead > 0 ? "You lead by \{by}" : "AI leads by \{by}") + " · 20 s for 10 s wins");
+        matchSay.text((lead > 0.0 ? "You lead by \{by}" : "AI leads by \{by}") + " · 20 s for 10 s wins");
       }
     }
 
@@ -3347,7 +3367,7 @@ export async i32 main(Page page) {
     // **A room's race**, over the board: the two best of those not yet placed, you on the left when you are one of
     // them, and the lead between them; then the others' boards, and the room's own screen before its match.
     i32 myPlace = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).place : 0;
-    i32 myScore = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).shown() : board.score;
+    i32 myScore = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).shown() : (aiLevel >= 0 ? humanRace.shown() : board.score);
     i32 roomLeft = -1;
     i32 roomRight = -1;
     f64 roomLead = 0.0;
@@ -3749,12 +3769,12 @@ export async i32 main(Page page) {
         }
       } else if (aiLevel >= 0 && winner == 0) {
         title = "Topped out";
-        said = "The AI plays on: \{thousands(board.score)} to beat.";
+        said = "The AI plays on. Race target \{thousands(whole(humanRace.counted()))}.";
       } else if (aiLevel >= 0) {
         title = winner == 1 ? "You win" : (winner == -1 ? "The AI wins" : "A draw");
         mood = winner == 1 ? "great" : (winner == -1 ? "awful" : "");
-        said = "\{thousands(board.score)} to \{thousands(aiBoard.score)}"
-             + (winner == 2 ? "" : (over && aiOver ? " · ahead at the end" : " · 20 s ahead for ten seconds"));
+        said = "\{thousands(humanRace.shown())} to \{thousands(aiRace.shown())}"
+             + (winner == 2 ? "" : " · " + aiFinish);
       } else {
         bool cleared = board.linesCleared >= 130;
         title = cleared ? "All 130 lines" : (outOfTime ? "Out of time" : "Topped out");
@@ -3762,7 +3782,7 @@ export async i32 main(Page page) {
         said = "\{thousands(board.score)} points in \{moves.len()} \{moves.len() == 1 ? "piece" : "pieces"}";
       }
       endReview.text("");
-      if (endNow == 2 && !roomOn && moves.len() > 0 && canSave) {
+      if (endNow == 2 && !roomOn && (moves.len() > 0 || aiScores.len() > 0) && canSave) {
         reviewButton(endReview, "g-\{started}-\{gameSeed}", "Review game", review);
       }
       endTitle.text(title);
@@ -4298,6 +4318,7 @@ export async i32 main(Page page) {
           if (cleared > 0) { clearSounds[(cleared > 4 ? 4 : cleared) - 1].play(1.0); }
         }
         board = cs[k];
+        if (aiLevel >= 0) { humanRace.placed(room.zen, board, matchMs); }
         if (board.finished) { over = true; }
         piece = -1;
         reviewing = -1;
@@ -4376,7 +4397,7 @@ export async i32 main(Page page) {
       accuracyDd.text(judgedCount == 0 ? "—" : "\{whole(100.0 * (bestCount as f64) / (judgedCount as f64))}%");
       if (over && aiLevel >= 0 && winner != 0) {
         overLine.text((winner == 1 ? "You won the match" : (winner == -1 ? "The AI won the match" : "The match was a draw"))
-                      + ", \{thousands(board.score)} to \{thousands(aiBoard.score)}. ");
+                      + ", \{thousands(humanRace.shown())} to \{thousands(aiRace.shown())}. ");
         if (judgedCount > 0) { reviewButton(overLine, "g-\{started}-\{gameSeed}", "Look back over it", review); }
       } else if (over && roomOn && myPlace > 0) {
         overLine.text("\{ordinal(myPlace)} place in the room, with \{thousands(myScore)}. ");
@@ -4479,7 +4500,7 @@ export async i32 main(Page page) {
       if (canSave) {
         string text = "";
         for (i32 x = 0; x < lines.len(); x++) { text += lines.get(x) + "\n"; }
-        bool ok = (await page.sys.writeFile(file, text.toBytes())).isOk();
+        bool ok = (await page.sys.writeFile(file, (text + aiRecord).toBytes())).isOk();
         if (ok && lines.len() == 1) {
           string index = (await page.sys.readFile("turbostack-index.txt")).isOk()
                        ? string.fromBytes((await page.sys.readFile("turbostack-index.txt")).orElse(u8[]())) : "";

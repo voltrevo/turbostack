@@ -44,3 +44,7 @@ export string ago(f64 ms) {
 export i32 recordedScore(string row) {
   return numberIn(row, row.indexOf("\"raceScore\":") >= 0 ? "raceScore" : "score") as~ i32;
 }
+
+export i32 recordedAiScore(string row) {
+  return numberIn(row, row.indexOf("\"aiRaceScore\":") >= 0 ? "aiRaceScore" : "ai") as~ i32;
+}

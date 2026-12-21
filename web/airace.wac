@@ -1,0 +1,29 @@
+// A side in a local AI match. Score once per placement, never once per frame.
+// The signed score drives labels and replays. The room rules decide the race.
+import { Board } from "../src/board.wac";
+import { Zen, racePoints, raceLead } from "../src/zen.wac";
+
+export struct RaceSide {
+  f64 signedScore;
+  f64 reached;
+
+  RaceSide empty() { return RaceSide(0.0, 0.0); }
+  f64 counted(this) { return racePoints(this.signedScore, 1.0); }
+  i32 shown(this) { return this.signedScore.round() as~ i32; }
+
+  void placed(this, Zen zen, Board after, f64 ms) {
+    f64 before = this.counted();
+    this.signedScore = zen.adjusted(after);
+    if (this.counted() != before) { this.reached = ms; }
+  }
+
+  f64 lead(this, RaceSide other, f64 ms) {
+    return raceLead(ms, this.counted(), other.counted(), 1.0);
+  }
+
+  /** As in a room, the earlier score breaks ties. A simultaneous tie is a draw. */
+  i32 result(this, RaceSide other) {
+    if (this.counted() != other.counted()) { return this.counted() > other.counted() ? 1 : -1; }
+    return this.reached == other.reached ? 2 : (this.reached < other.reached ? 1 : -1);
+  }
+}
