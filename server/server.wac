@@ -58,7 +58,7 @@ import { Sys, Socket, TimedOut } from "std";
 import { Result, Vec, Map, hashString, stringEq } from "core";
 import { crypto.sha256 } from "wac";
 import { json.parse, json.JsonValue } from "wac";
-import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, NOTCHES, PLAYING, Seat, handicapText, quoted } from "./match.wac";
+import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, NOTCHES, PLAYING, Seat, handicapText, notchOf, quoted } from "./match.wac";
 import { BAD, MORE, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT, Parsed, Reader, closeFrame, frame, handshake, textFrame, validKey } from "./ws.wac";
 
 /** The largest request taken, head and body, and the largest move. */
@@ -1546,9 +1546,9 @@ bool matchName(string s) {
 }
 
 /** A player's line in a match's record. The account comes first, so it is cut off what anyone is shown (`shown`). */
-string playerLine(string account, string name, bool gone, i64 place, i64 placedAt, i64 score, i64 cleared, i64 tetrises, i64 pieces, bool over, f64 handicap) {
+string playerLine(string account, string name, bool gone, i64 place, i64 placedAt, i64 score, i64 cleared, i64 tetrises, i64 pieces, bool over, f64 handicap, string extra) {
   return "{\"account\":\"\{account}\",\"name\":" + jsonString(name) + ",\"gone\":\{gone},\"place\":\{place},\"placedAt\":\{placedAt},\"x\":" + handicapText(handicap)
-       + ",\"score\":\{score},\"lines\":\{cleared},\"tetrises\":\{tetrises},\"pieces\":\{pieces},\"over\":\{over}}";
+       + ",\"score\":\{score},\"lines\":\{cleared},\"tetrises\":\{tetrises},\"pieces\":\{pieces},\"over\":\{over}" + extra + "}";
 }
 
 /** A player's line without its account, and whether it is the asker's. */
@@ -1562,6 +1562,12 @@ string accountIn(string line) {
   return p.isOk() ? (p.ok()!.member("account")?.text() ?? "") : "";
 }
 
+/** Keep raw points for training data. The recorded race result is signed and the
+ * exact handicap notch reproduces the live score even when x was rounded. */
+string raceFields(Seat s) {
+  return ",\"raceScore\":\{s.shown()},\"k\":\{notchOf(s.handicap)}";
+}
+
 /** A finished match written down, and added to the history of every player in it who has an account. */
 async void saveMatch(Sys sys, Config c, Match m, string id) {
   string name = "\{m.startAt}-\{id}";
@@ -1570,7 +1576,7 @@ async void saveMatch(Sys sys, Config c, Match m, string id) {
   for (i32 i = 0; i < m.seats.len(); i++) {
     Seat s = m.seats.get(i);
     summary += playerLine(s.account, s.name, false, s.place as i64, s.placedAt, s.board.score as i64, s.board.linesCleared as i64,
-                          s.board.tetrises as i64, s.count() as i64, s.over, s.handicap) + "\n";
+                          s.board.tetrises as i64, s.count() as i64, s.over, s.handicap, raceFields(s)) + "\n";
     // Each move as its piece, which of the piece's placements, and when.
     string row = "";
     for (i32 k = 0; k < s.count(); k++) {
@@ -1598,7 +1604,7 @@ async void saveMatch(Sys sys, Config c, Match m, string id) {
     await sys.files().mkdir(player, true);
     await appended(sys, player + "/history.jsonl",
                    "{\"start\":\{m.startAt},\"seed\":0,\"end\":\{m.endAt},\"how\":\"room\",\"match\":\"\{name}\",\"place\":\{s.place},\"of\":\{m.seats.len()}"
-                   + ",\"x\":" + handicapText(s.handicap) + ",\"pieces\":\{s.count()},\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"tetrises\":\{s.board.tetrises}}\n");
+                   + ",\"x\":" + handicapText(s.handicap) + raceFields(s) + ",\"pieces\":\{s.count()},\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"tetrises\":\{s.board.tetrises}}\n");
     await resized(sys, c, player);
   }
 }
@@ -1675,9 +1681,10 @@ async void scrub(Sys sys, Config c, string name, string account) {
     auto p = parse(rows[i].toBytes());
     if (theirs && p.isOk()) {
       JsonValue v = p.ok()!;
+      string extra = v.member("raceScore") is null ? "" : ",\"raceScore\":\{(v.member("raceScore")?.number() ?? 0.0) as~ i32},\"k\":\{(v.member("k")?.number() ?? 0.0) as~ i32}";
       summary += playerLine("", "", true, wholeOf(v.member("place")), wholeOf(v.member("placedAt")), wholeOf(v.member("score")),
                             wholeOf(v.member("lines")), wholeOf(v.member("tetrises")), wholeOf(v.member("pieces")),
-                            v.member("over")?.boolean() ?? false, v.member("x")?.number() ?? 1.0) + "\n";
+                            v.member("over")?.boolean() ?? false, v.member("x")?.number() ?? 1.0, extra) + "\n";
     } else {
       summary += rows[i] + "\n";
     }

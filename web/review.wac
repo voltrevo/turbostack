@@ -12,6 +12,7 @@
 //   placements and times. The boards are played out again from those, and the moves judged here, as they are looked at
 //   and then in order, since the record keeps no values.
 
+import { unbase64 } from "../src/base64.wac";
 import { Page, Element, ElementEvent, Listen, Origin } from "web";
 import { Result, Vec } from "core";
 import { Device, loadWeights } from "tensor";
@@ -21,11 +22,11 @@ import { finalScoresOf } from "../src/selfplay.wac";
 import { ValueConfig, ValueNet } from "../src/value.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
 import { dualWeights } from "./dualweights.wac";
-import { ZEN_NOTE, Zen } from "./zen.wac";
+import { ZEN_NOTE, Zen } from "../src/zen.wac";
 import { ROWS, cellsOf, coloured, drawRace, ordinal, px, raceX, render, svgPart, thousands, whole } from "./draw.wac";
-import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf, unbase64 } from "./judge.wac";
-import { ago, numberIn, pushLines, textIn } from "./lines.wac";
-import { handicapShown } from "./room.wac";
+import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
+import { recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { handicapShown, multiplierOf } from "./room.wac";
 
 static i32 CELL = 24;
 static i32 THUMB = 6;
@@ -456,6 +457,7 @@ export async i32 reviewMain(Page page, string style, string where) {
     if (got.isOk() && got.ok()!.status == 200) { pushLines(history, got.ok()!.text()); }
   }
   f64 serverNow = history.len() > 0 ? numberIn(history.get(0), "now") : 0.0;
+  bool zenRace = false;
   if (kind == "g-") {
     Vec<string> rows = Vec.create();
     if (origin.isOk()) {
@@ -525,12 +527,18 @@ export async i32 reviewMain(Page page, string style, string where) {
         Side side = sideOfLog(called.len() > 0 ? called : "A player who has gone", numbersOf(rows.get(2 + 2 * i)), null);
         side.you = who.indexOf("\"you\":true") >= 0;
         f64 x = numberIn(who, "x");
-        side.handicap = x > 0.0 ? x : 1.0;
+        if (who.indexOf("\"raceScore\":") >= 0) {
+          zenRace = true;
+          side.handicap = multiplierOf(whole(numberIn(who, "k")));
+          side.score = recordedScore(who);
+        } else {
+          side.handicap = x > 0.0 ? x : 1.0;
+        }
         i32 place = whole(numberIn(who, "place"));
         side.note = (place > 0 ? ordinal(place) : "") + (side.handicap != 1.0 ? " · " + handicapShown(side.handicap) : "");
         // A player who deleted their account has no moves here: their score is what the record says.
         if (side.steps.len() == 0) {
-          side.score = whole(numberIn(who, "score"));
+          side.score = recordedScore(who);
           side.note += " · moves not kept";
         }
         if (side.you) {
@@ -584,6 +592,7 @@ export async i32 reviewMain(Page page, string style, string where) {
     }
   }
   raceCard.attr("class", "card");
+  if (zenRace) { note.text(ZEN_NOTE + " Handicaps apply to the full race score."); }
   Zen zen = Zen.create();
   string[] who = string[].filled(sides.len(), "");
   Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());
@@ -825,7 +834,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       }
       current.text(values);
       Board after = s.cs[s.choice];
-      scoreDd.text(thousands(after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
+      scoreDd.text(thousands(zenRace ? sc[sel].get(at) : after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
       linesDd.text("\{after.linesCleared}");
       f64 lostSoFar = 0.0;
       for (i32 k = 0; k <= at; k++) { if (side.steps.get(k).judged) { lostSoFar += side.steps.get(k).loss; } }
@@ -839,6 +848,7 @@ export async i32 reviewMain(Page page, string style, string where) {
         i32 made = madeBy(other, s.at);
         u8[] colours = made < other.steps.len() ? other.steps.get(made).colours : other.last;
         i32 score = made == 0 ? 0 : other.steps.get(made - 1).cs[other.steps.get(made - 1).choice].score;
+        if (zenRace && made > 0) { score = sc[i].get(made - 1); }
         if (other.steps.len() == 0) { score = other.score; }
         otherCanvases[i].pixels(10 * THUMB, ROWS * THUMB, render(colours, THUMB, 0, i32[](), i32[](), i32[](), false, false));
         otherScores[i].text(thousands(score));

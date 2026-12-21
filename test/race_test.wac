@@ -1,0 +1,80 @@
+// Exercise the actual referee and the browser's room replay against one another.
+import { Check } from "./check.wac";
+import { Match, COUNT_MS, PLAYING, DONE } from "../server/match.wac";
+import { RoomView } from "../web/room.wac";
+import { recordedScore } from "../web/lines.wac";
+
+export string test_room_zen_roundtrip() {
+  Check t = Check.create();
+  for (i32 seats in [2, 8]) {
+    Match m = Match.create(7);
+    for (i32 i = 0; i < seats; i++) { m.join("p\{i}", "", "t\{i}"); }
+    m.handicap(0, 7);
+    m.start(0 as i64);
+    i64 now = COUNT_MS;
+    m.tick(now);
+    m.out.clear();
+    RoomView live = RoomView.create();
+    live.hear(m.snapshot(now), 0.0);
+    for (i32 n = 1; n <= 100 && m.state == PLAYING; n++) {
+      for (i32 i = 0; i < seats && m.state == PLAYING; i++) {
+        auto a = m.seats.get(i);
+        if (a.over || a.place > 0) { continue; }
+        now += 120 as i64;
+        auto b = live.seats.get(i);
+        if (i == 0) {
+          // Local preview precedes the server's acknowledgement and timestamp.
+          i32 piece = m.pieceAt(n - 1);
+          auto p = b.board.placements(piece)[0];
+          b.played(n, piece, p.grid, p.row, p.col, 1.0);
+        }
+        t.ok(m.move(i, n, i % 3, now) == "", "legal move");
+        for (i32 j = 0; j < m.out.len(); j++) { live.hear(m.out.get(j), now as~ f64); }
+        m.out.clear();
+        t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
+        t.ok(b.shown() == a.shown() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
+        t.ok(b.scores.get(n - 1) == live.zen.adjusted(a.board), "correct board evaluated");
+        if (n == 1) { t.ok(a.board.score == 0 && a.shown() != 0, "a placement without a clear scores"); }
+        if (a.over) { t.ok(a.credit == 0.0 - live.zen.empty, "top-out has no continuation"); }
+      }
+    }
+    t.ok(m.state == DONE, "match finished");
+    RoomView replay = RoomView.create();
+    replay.hear(m.snapshot(now), now as~ f64);
+    for (i32 i = 0; i < seats; i++) {
+      auto a = live.seats.get(i);
+      auto b = replay.seats.get(i);
+      t.ok(a.count == b.count && a.place == b.place && a.place == m.seats.get(i).place, "places");
+      auto scores = a.countedScores();
+      auto again = b.countedScores();
+      for (i32 j = 0; j < a.count; j++) {
+        t.ok(a.times.get(j) == b.times.get(j) && scores.get(j) == again.get(j), "same graph after reconnect");
+      }
+    }
+  }
+  return t.report();
+}
+
+export string test_negative_lead_and_hold() {
+  Check t = Check.create();
+  Match m = Match.create(7);
+  m.join("a", "", "a");
+  m.join("b", "", "b");
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  // Raw points favour b, but the adjusted scores are -1200 and -2400.
+  auto first = m.seats.get(0);
+  auto second = m.seats.get(1);
+  first.credit = -1200.0;
+  second.board.score = 100;
+  second.credit = -2500.0;
+  m.tick(COUNT_MS + 20000 as i64);
+  t.ok(m.leader == 0, "the higher signed score takes the lead");
+  m.tick(COUNT_MS + 29999 as i64);
+  t.ok(m.state == PLAYING, "hold is not complete");
+  m.tick(COUNT_MS + 30000 as i64);
+  t.ok(m.state == DONE && m.seats.get(0).place == 1, "race points decide the winner");
+  t.ok(recordedScore("{\"score\":100,\"raceScore\":-1}") == -1, "negative stored score");
+  t.ok(recordedScore("{\"score\":100}") == 100, "legacy result");
+  return t.report();
+}

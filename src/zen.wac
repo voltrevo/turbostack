@@ -1,7 +1,7 @@
 // Zen 2 #38 at its trained horizon of 100 pieces. See the training branch's src/net.h.
 // The survival head at the end of the checkpoint is unused.
-import { Board, MIN_TOP } from "../src/board.wac";
-import { unbase64 } from "./judge.wac";
+import { Board, MIN_TOP } from "./board.wac";
+import { unbase64 } from "./base64.wac";
 import { zenWeights } from "./zenweights.wac";
 
 export static string ZEN_NOTE = "Score plus the next 100 pieces’ predicted points, minus the same forecast on an empty board. This can fall below zero.";
@@ -72,4 +72,11 @@ export struct Zen {
   }
 
   f64 adjusted(this, Board b) { return (b.score as f64) + this.forecast(b) - this.empty; }
+}
+
+/** Signed gap in milliseconds at the leader's pace. A negative score must never
+ * invert the gap or make the denominator vanish. Only the pace has a floor. */
+export f64 raceLead(f64 ms, f64 left, f64 right, f64 leaderHandicap) {
+  f64 ahead = left > right ? left : right;
+  return ms * (left - right) / ((ahead > 0.0 ? ahead : 0.0) + 1200.0 * leaderHandicap);
 }

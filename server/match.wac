@@ -4,12 +4,12 @@
 // them. A lead is measured in time, at the leader's average pace over the match: the gap in points over the points a
 // second the leader has scored, each score counting a tetris more. **First place goes to whoever leads the next player
 // by `LEAD_MS` and keeps that for `HOLD_MS`**; they stop there, and the same is asked of the two best of those left,
-// the hold starting again, until one is left, who takes the last place. A player who has topped out keeps their score,
-// and can still be placed by it or overtaken; once everyone left has topped out, they are placed by score. A score
+// the hold starting again, until one is left, who takes the last place. A top-out freezes the score with zero future points,
+// so a player can still be placed by it or overtaken; once everyone left has topped out, they are placed by score. A score
 // reached sooner comes ahead of the same score reached later.
 //
 // **A handicap is a multiplier on a seat's score**, from a tenth to ten on an exponential scale (`multiplierOf`), set
-// before a match by the room's host: the race, its leads and its places all go by the score times the handicap, and
+// before a match by the room's host: the race, its leads and its places all go by (line points + Zen #38 board credit) times the handicap, and
 // the board's own score is still what the moves made. **A room plays match after match** (`again`): the seats, their handicaps and what the room remembers of each
 // player carry over, and between matches players come and go as before the first.
 //
@@ -27,6 +27,7 @@
 // from `out`, a line of JSON for each thing everyone in the room should hear. So the whole of it is tested as it is
 // (`test/match_test.wac`).
 
+import { Zen, raceLead } from "../src/zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
@@ -34,7 +35,6 @@ import { Pieces } from "../src/game.wac";
 /** The lead that wins a place, in time, and how long it must be held; and the tetris each score counts more. */
 export static f64 LEAD_MS = 20000.0;
 export static f64 HOLD_MS = 10000.0;
-export static f64 LEAD_BONUS = 1200.0;
 /** The count in, from Start to the first piece. */
 export static i64 COUNT_MS = 3000 as i64;
 /** The most players in a room. */
@@ -124,7 +124,7 @@ export struct Seat {
   bool over;
   /** 0 until placed, then 1 for first. */
   i32 place;
-  /** When it was placed, and when its score last rose, in the match's milliseconds. */
+  /** When it was placed, and when its race score last changed, in the match's milliseconds. */
   i64 placedAt;
   i64 scoredAt;
   Vec<i32> log;
@@ -135,8 +135,11 @@ export struct Seat {
 
   i32 count(this) { return this.log.len() / LOG_WIDTH; }
 
-  /** Its score as the race counts it. */
-  f64 counted(this) { return (this.board.score as f64) * this.handicap; }
+  /** V100(board) minus V100(empty), cached once per accepted placement. */
+  f64 credit;
+  f64 adjusted(this) { return (this.board.score as f64) + this.credit; }
+  f64 counted(this) { return this.adjusted() * this.handicap; }
+  i32 shown(this) { return this.counted().round() as~ i32; }
 }
 
 export struct Match {
@@ -159,10 +162,11 @@ export struct Match {
   Vec<f64> paces;
   /** Whether the room has been asked not to suggest handicaps again. */
   bool quiet;
+  Zen? zen;
 
   Match create(i32 seed) {
     return Match(Pieces.seeded(seed), Vec.create(), Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                 0, Vec.create(), Vec.create(), false);
+                 0, Vec.create(), Vec.create(), false, null);
   }
 
   /**
@@ -172,10 +176,10 @@ export struct Match {
   Match? again(this, i32 seed) {
     if (this.state != DONE) { return null; }
     Match next = Match(Pieces.seeded(seed), Vec.create(), Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.paceOf, this.paces, this.quiet);
+                       this.games, this.paceOf, this.paces, this.quiet, null);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
-      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.handicap));
+      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.handicap, 0.0));
     }
     return next;
   }
@@ -224,7 +228,7 @@ export struct Match {
   }
 
   /**
-   * The handicaps that would make the median pace of everyone here the same, a seat each: 1 for the best of those
+   * The handicaps that would make the positive median paces here the same, a seat each: 1 for the best of those
    * who have played `SUGGEST_AFTER` matches in the room, more for the others, each on its nearest notch, and for anyone who has not played that
    * many, the handicap they have. Empty when fewer than two have, when the room has asked not to be told, or when
    * these are the handicaps already.
@@ -236,8 +240,9 @@ export struct Match {
     for (i32 i = 0; i < this.seats.len(); i++) {
       string token = this.seats.get(i).token;
       if (this.played(token) < SUGGEST_AFTER) { continue; }
-      known++;
       f64 m = this.median(token);
+      if (m <= 0.0) { continue; }
+      known++;
       if (m > best) { best = m; }
     }
     if (known < 2 || !(best > 0.0)) { return f64[](); }
@@ -248,7 +253,9 @@ export struct Match {
       out[i] = s.handicap;
       if (this.played(s.token) < SUGGEST_AFTER) { continue; }
       f64 m = this.median(s.token);
-      i32 notch = m > 0.0 ? notchOf(best / m) : NOTCHES;
+      // Multiplying a negative median by a larger handicap would make it worse.
+      if (m <= 0.0) { continue; }
+      i32 notch = notchOf(best / m);
       out[i] = multiplierOf(notch);
       if (notch != notchOf(s.handicap)) { differs = true; }
     }
@@ -284,7 +291,7 @@ export struct Match {
   /** A new seat, while the room is still gathering and has one free: its number, or -1. */
   i32 join(this, string name, string account, string token) {
     if (this.state != LOBBY || this.seats.len() >= MAX_SEATS) { return -1; }
-    this.seats.push(Seat(name, account, token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), 0, 1.0));
+    this.seats.push(Seat(name, account, token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), 0, 1.0, 0.0));
     return this.seats.len() - 1;
   }
 
@@ -299,6 +306,7 @@ export struct Match {
   /** Start pressed: the count in begins, if there are two to play. */
   bool start(this, i64 now) {
     if (this.state != LOBBY || this.seats.len() < 2) { return false; }
+    this.zen = Zen.create();
     this.state = COUNTING;
     this.startAt = now + COUNT_MS;
     this.out.push("{\"t\":\"count\",\"in\":\{COUNT_MS}}");
@@ -340,11 +348,10 @@ export struct Match {
     if (choice < 0 || choice >= ps.len()) { return "That is not one of the piece's placements."; }
     Placement p = ps[choice];
     i64 at = this.ms(now);
-    i32 before = s.board.score;
+    f64 before = s.counted();
     s.board = s.board.after(p);
     // A match has no end in lines: there are always 130 to go.
     s.board.linesMax = s.board.linesCleared + 130;
-    if (s.board.score > before) { s.scoredAt = at; }
     s.log.push(piece);
     s.log.push(choice);
     s.log.push(p.grid);
@@ -352,8 +359,11 @@ export struct Match {
     s.log.push(p.col);
     s.log.push(at as~ i32);
     if (this.stuck(s)) { s.over = true; }
+    Zen zen = this.zen!;
+    s.credit = (s.over ? 0.0 : zen.forecast(s.board)) - zen.empty;
+    if (s.counted() != before) { s.scoredAt = at; }
     this.out.push("{\"t\":\"placed\",\"seat\":\{seat},\"n\":\{n},\"piece\":\{piece},\"grid\":\{p.grid},\"row\":\{p.row},\"col\":\{p.col}"
-                  + ",\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"over\":\{s.over},\"ms\":\{at}}");
+                  + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"over\":\{s.over},\"ms\":\{at}}");
     this.judge(now);
     return "";
   }
@@ -407,7 +417,7 @@ export struct Match {
   f64 leadOf(this, i32[] order, i64 at) {
     Seat a = this.seats.get(order[0]);
     Seat b = this.seats.get(order[1]);
-    return (at as~ f64) * (a.counted() - b.counted()) / (a.counted() + LEAD_BONUS * a.handicap);
+    return raceLead(at as~ f64, a.counted(), b.counted(), a.handicap);
   }
 
   void award(this, i32 seat, i64 at) {
@@ -418,7 +428,7 @@ export struct Match {
       this.games++;
       for (i32 i = 0; i < this.seats.len(); i++) {
         this.paceOf.push(this.seats.get(i).token);
-        this.paces.push((this.seats.get(i).board.score as f64) * 1000.0 / (at as~ f64));
+        this.paces.push(this.seats.get(i).adjusted() * 1000.0 / (at as~ f64));
       }
     }
     s.place = this.placed;
@@ -498,7 +508,7 @@ export struct Match {
       }
       seats += (i > 0 ? "," : "") + "{\"name\":" + quoted(s.name) + ",\"here\":\{s.connected > 0},\"place\":\{s.place},\"placedAt\":\{s.placedAt},\"over\":\{s.over}"
              + ",\"x\":" + handicapText(s.handicap) + ",\"k\":\{notchOf(s.handicap)},\"games\":\{this.played(s.token)}"
-             + ",\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"moves\":[" + moves + "]}";
+             + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"moves\":[" + moves + "]}";
     }
     string suggested = "";
     f64[] to = this.state == LOBBY ? this.suggestion() : f64[]();
