@@ -104,7 +104,7 @@ import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
-import { REACH_ALL, REACH_AUTO, REACH_MAX, REACH_MIN, reachFrom, reachName, reachable } from "./reach.wac";
+import { FILTER_MOST, FILTER_STEP, filterFrom, reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
 import { RATE, landing, tick, clearing, bell, droop, fall, win, music } from "./sounds.wac";
@@ -1832,17 +1832,16 @@ export async i32 main(Page page) {
     label.append("small").text(helpNotes[x]);
     toggles[x] = toggle;
   }
-  Element reachRow = helpCard.append("label");
-  Element reachLabel = reachRow.append("span");
-  reachLabel.append("b").text("Limit choices");
-  reachLabel.append("small").text("Aim only at the AI’s top picks. Auto varies how many.");
-  Element reachPick = reachRow.append("select");
-  reachPick.attr("aria-label", "Limit choices");
-  for (i32 x = REACH_MIN - 2; x <= REACH_MAX; x++) {
-    i32 value = x == REACH_MIN - 2 ? REACH_ALL : (x == REACH_MIN - 1 ? REACH_AUTO : x);
-    Element option = reachPick.append("option");
-    option.attr("value", reachName(value));
-    option.text(value == REACH_ALL ? "Off" : (value == REACH_AUTO ? "Auto" : "Top \{value}"));
+  Element filterRow = helpCard.append("label");
+  Element filterLabel = filterRow.append("span");
+  filterLabel.append("b").text("Filter bad moves");
+  filterLabel.append("small").text("Drop roughly this share of moves, worst first.");
+  Element filterPick = filterRow.append("select");
+  filterPick.attr("aria-label", "Filter bad moves");
+  for (i32 percent = 0; percent <= FILTER_MOST; percent += FILTER_STEP) {
+    Element option = filterPick.append("option");
+    option.attr("value", "\{percent}");
+    option.text(percent == 0 ? "Off" : "\{percent}%");
   }
   Element undoButton = helpCard.append("button");
   undoButton.attr("class", "undo");
@@ -2048,8 +2047,8 @@ export async i32 main(Page page) {
   bool coloursOn = false;
   bool warnOn = false;
   bool easyOn = false;
-  // What the aim can reach (`reach.wac`), in free play and with the timer.
-  i32 reach = REACH_ALL;
+  // The percentage of placements the aim cannot reach (`reach.wac`), in free play and with the timer: 0 for none.
+  i32 filter = 0;
   // The placement the mistake warning stopped, and what it said: the same placement again is placed.
   i32 warnedK = -1;
   string warnedText = "";
@@ -2372,7 +2371,7 @@ export async i32 main(Page page) {
   toggles[1].on("click", Listen.none(), (ElementEvent e) => { showAI = !showAI; helpChanged = true; });
   toggles[2].on("click", Listen.none(), (ElementEvent e) => { warnOn = !warnOn; helpChanged = true; });
   toggles[3].on("click", Listen.none(), (ElementEvent e) => { easyOn = !easyOn; helpChanged = true; });
-  reachPick.on("input", Listen.none(), (ElementEvent e) => { reach = reachFrom(e.value); helpChanged = true; });
+  filterPick.on("input", Listen.none(), (ElementEvent e) => { filter = filterFrom(parseInt(e.value)); helpChanged = true; });
   undoButton.on("click", Listen.none(), (ElementEvent e) => { undoAsked = true; });
   app.on("keydown", Listen.none(), (ElementEvent e) => {
     touched = true;
@@ -2546,8 +2545,8 @@ export async i32 main(Page page) {
   coloursOn = assistance.indexOf("colour") >= 0;
   warnOn = assistance.indexOf("warn") >= 0;
   easyOn = assistance.indexOf("easy") >= 0;
-  if (assistance.indexOf("reach=") >= 0) { reach = reachFrom(assistance.slice(assistance.indexOf("reach=") + 6, assistance.len())); }
-  reachPick.prop("value", reachName(reach));
+  if (assistance.indexOf("filter=") >= 0) { filter = filterFrom(parseInt(assistance.slice(assistance.indexOf("filter=") + 7, assistance.len()))); }
+  filterPick.prop("value", "\{filter}");
   toggles[0].attr("aria-pressed", coloursOn ? "true" : "false");
   toggles[1].attr("aria-pressed", showAI ? "true" : "false");
   toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
@@ -3107,7 +3106,7 @@ export async i32 main(Page page) {
                           + ",\"level\":\{whole(numberIn(savedRow, "level"))},\"limit\":\{whole(numberIn(savedRow, "limit"))},\"bank\":\{whole(numberIn(savedRow, "bank"))},\"lives\":\{whole(numberIn(savedRow, "lives"))}"
                           + ",\"warn\":\{savedRow.indexOf("\"warn\":true") >= 0},\"warned\":\{savedRow.indexOf("\"warned\":true") >= 0}"
                           + ",\"easy\":\{rowEasy},\"retry\":\{savedRow.indexOf("\"retry\":true") >= 0}"
-                          + ",\"reach\":\"\{textIn(savedRow, "reach").len() > 0 ? textIn(savedRow, "reach") : "all"}\"";
+                          + ",\"filter\":\{filterFrom(whole(numberIn(savedRow, "filter")))}";
           // The lives a timed game had left, as its last move says.
           if (numberIn(savedRow, "limit") > 0.0) { lives = numberIn(savedRow, "lives") as~ i32; }
           // Shared already, when it was played: it is not sent again.
@@ -3177,7 +3176,7 @@ export async i32 main(Page page) {
           centres[2 * k] = c[0];
           centres[2 * k + 1] = c[1];
         }
-        open = reachable(q, roomOn || aiLevel >= 0 ? REACH_ALL : reach);
+        open = reachable(q, roomOn || aiLevel >= 0 ? 0 : filter);
         targets = targetsOf(centres, open, spreadOn);
         regionMap = i32[]();
         lockedGrid = 0;
@@ -3232,9 +3231,9 @@ export async i32 main(Page page) {
       toggles[1].attr("aria-pressed", showAI ? "true" : "false");
       toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
-      // The piece in play goes by a changed limit at once, unlocked if its orientation has nothing left to reach.
+      // The piece in play goes by a changed filter at once, unlocked if its orientation has nothing left to reach.
       if (ps.len() > 0) {
-        open = reachable(q, roomOn || aiLevel >= 0 ? REACH_ALL : reach);
+        open = reachable(q, roomOn || aiLevel >= 0 ? 0 : filter);
         targets = targetsOf(centres, open, spreadOn);
         regionMap = i32[]();
         if (hovered() < 0) { lockedGrid = 0; }
@@ -3242,7 +3241,7 @@ export async i32 main(Page page) {
       if (canSave) {
         await page.sys.writeFile("turbostack-help.txt", ((coloursOn ? "colour" : "") + (showAI ? " outline" : "")
                                                     + (warnOn ? " warn" : "") + (easyOn ? " easy" : "")
-                                                    + " reach=" + reachName(reach)).toBytes());
+                                                    + " filter=\{filter}").toBytes());
       }
     }
     bool assisted = !roomOn && aiLevel < 0 && (showAI || coloursOn || warnOn);
@@ -4370,7 +4369,7 @@ export async i32 main(Page page) {
                    + ",\"level\":\{timerOn ? timerLevel : -1},\"limit\":\{timerOn && moves.len() > 0 ? whole(timerLimit) : 0},\"bank\":\{timerOn ? whole(timerBank) : 0}"
                    + ",\"lives\":\{timerOn ? lives : 0},\"ai\":\{aiLevel}" + (roomOn ? ",\"room\":\"\{room.id}\"" : "")
                    + ",\"warn\":\{warning},\"warned\":\{warnedThis},\"easy\":\{pieceEasy && !roomOn},\"retry\":\{number <= undoneTo}"
-                   + ",\"reach\":\"\{roomOn || aiLevel >= 0 ? "all" : reachName(reach)}\"";
+                   + ",\"filter\":\{roomOn || aiLevel >= 0 ? 0 : filter}";
         // What is left of this piece's time goes to the next, up to one cycle.
         bankNext = timerOn ? (moves.len() == 0 || timerLeft >= timerCycle ? timerCycle : (timerLeft > 0.0 ? timerLeft : 0.0)) : 0.0;
         if (roomOn) {
@@ -4453,7 +4452,7 @@ export async i32 main(Page page) {
       }
       pieceLine.attr("class", ending ? "piece warning" : "piece " + mood);
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
-      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || reach != REACH_ALL ? "on" : ""));
+      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || filter > 0 ? "on" : ""));
       rotateButton.attr("aria-pressed", lockedGrid == 0 ? "false" : "true");
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");

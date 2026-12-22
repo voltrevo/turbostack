@@ -1,41 +1,35 @@
-// Which of a piece's placements the aim can reach: all of them, the `N` the judge values most, or as many as are close
-// to the best. A help for free play and the timer; every placement is still valued, graded and logged as before.
+// Which of a piece's placements the aim can reach: all of them, or those left by a filter that drops the worst. A help
+// for free play and the timer; every placement is still valued, graded and logged as before.
 
 import { topOf } from "./judge.wac";
 
-/** What the aim can reach: a number from `REACH_MIN` to `REACH_MAX` is that many of the best. */
-export static i32 REACH_ALL = 0;
-export static i32 REACH_AUTO = -1;
-export static i32 REACH_MIN = 2;
-export static i32 REACH_MAX = 20;
+/** The filters offered are multiples of this many percent, from it to `FILTER_MOST`; 0 is none. */
+export static i32 FILTER_STEP = 10;
+export static i32 FILTER_MOST = 90;
+
+/** However strong the filter, there is still a choice to make. */
+export static i32 REACH_LEAST = 2;
 
 /**
- * Auto: the placements within `AUTO_POINTS` of the best, but no fewer than `AUTO_LEAST`, so there is always something to
- * get wrong, and no more than `AUTO_MOST`, since an open board can have most of its placements that close.
+ * For each filter, 10% first, how many points short of the best a placement may be and stay. One number for every
+ * position, not a share of each: a position with many good placements keeps many, a sharp one few. The percentage is
+ * what goes in the long run, `REACH_LEAST` allowed for, over 48 games by the judge's network weakened to lose about 28
+ * points a move (`tools/reachfit.wac`, temperature 75, seeds 1001 to 1048). Calibrate again if the network changes.
  */
-export static f64 AUTO_POINTS = 300.0;
-export static i32 AUTO_LEAST = 3;
-export static i32 AUTO_MOST = 10;
+export static i32[] FILTER_POINTS = [2239, 1524, 1231, 1025, 854, 697, 538, 356, 96];
 
-/** For each placement, by its greedy value in `q`, whether the aim can reach it under `reach`. */
-export bool[] reachable(f32[] q, i32 reach) {
-  if (reach == REACH_ALL) { return bool[].filled(q.len(), true); }
+/** For each placement, by its greedy value in `q`, whether the aim can reach it through a filter of `percent`. */
+export bool[] reachable(f32[] q, i32 percent) {
+  if (percent == 0) { return bool[].filled(q.len(), true); }
   bool[] open = bool[].filled(q.len(), false);
-  i32[] top = topOf(q, reach == REACH_AUTO ? AUTO_MOST : reach);
-  for (i32 x = 0; x < top.len(); x++) {
-    bool near = (q[top[0]] as f64) - (q[top[x]] as f64) < AUTO_POINTS;
-    open[top[x]] = reach != REACH_AUTO || x < AUTO_LEAST || near;
-  }
+  i32[] top = topOf(q, REACH_LEAST);
+  f64 points = FILTER_POINTS[percent / FILTER_STEP - 1] as f64;
+  for (i32 k = 0; k < q.len(); k++) { open[k] = ((q[top[0]] - q[k]) as f64) < points; }
+  for (i32 k in top) { open[k] = true; }
   return open;
 }
 
-/** The setting as it is kept and logged, "all", "auto" or the number, and back again: anything else is "all". */
-export string reachName(i32 reach) {
-  return reach == REACH_ALL ? "all" : (reach == REACH_AUTO ? "auto" : "\{reach}");
-}
-
-export i32 reachFrom(string name) {
-  if (name == "auto") { return REACH_AUTO; }
-  for (i32 n = REACH_MIN; n <= REACH_MAX; n++) { if (name == "\{n}") { return n; } }
-  return REACH_ALL;
+/** `percent` if it is a filter offered, and otherwise none. */
+export i32 filterFrom(i32 percent) {
+  return percent > 0 && percent <= FILTER_MOST && percent % FILTER_STEP == 0 ? percent : 0;
 }

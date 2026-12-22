@@ -1,5 +1,5 @@
 import { Check } from "./check.wac";
-import { REACH_ALL, REACH_AUTO, REACH_MAX, REACH_MIN, AUTO_LEAST, AUTO_MOST, reachFrom, reachName, reachable } from "../web/reach.wac";
+import { FILTER_MOST, FILTER_POINTS, FILTER_STEP, REACH_LEAST, filterFrom, reachable } from "../web/reach.wac";
 
 i32 count(bool[] open) {
   i32 n = 0;
@@ -7,38 +7,40 @@ i32 count(bool[] open) {
   return n;
 }
 
-export string test_top() {
+export string test_filter() {
   Check t = Check.create();
-  f32[] q = [10.0 as~ f32, 50.0 as~ f32, 30.0 as~ f32, 40.0 as~ f32, 20.0 as~ f32];
-  t.ok(count(reachable(q, REACH_ALL)) == 5, "all");
-  bool[] open = reachable(q, 2);
-  t.ok(count(open) == 2 && open[1] && open[3], "the two best");
-  t.ok(count(reachable(q, 20)) == 5, "more than there are");
-  t.ok(reachable(f32[](), 5).len() == 0, "none at all");
-  t.ok(reachable(f32[](), REACH_AUTO).len() == 0, "none at all, auto");
+  // Placements 100 points apart, the best last.
+  f32[] q = f32[].filled(40, 0.0 as~ f32);
+  for (i32 k = 0; k < 40; k++) { q[k] = (100.0 * (k as f64)) as~ f32; }
+  t.ok(count(reachable(q, 0)) == 40, "no filter");
+  i32 before = 40;
+  for (i32 percent = FILTER_STEP; percent <= FILTER_MOST; percent += FILTER_STEP) {
+    bool[] open = reachable(q, percent);
+    t.ok(open[39] && open[38], "\{percent}% keeps the best two");
+    t.ok(count(open) < before, "\{percent}% drops more than the one before");
+    before = count(open);
+  }
+  t.ok(count(reachable(q, 80)) == (FILTER_POINTS[7] + 99) / 100, "those within the points stay");
   return t.report();
 }
 
-export string test_auto() {
+export string test_by_position() {
   Check t = Check.create();
-  // One good placement, then a cliff: still a choice to make.
+  // The same filter leaves a sharp position the least and an even one everything.
   f32[] sharp = f32[].filled(30, 0.0 as~ f32);
-  sharp[7] = 5000.0 as~ f32;
-  bool[] open = reachable(sharp, REACH_AUTO);
-  t.ok(open[7] && count(open) == AUTO_LEAST, "never fewer than the least");
-  t.ok(count(reachable(f32[].filled(30, 100.0 as~ f32), REACH_AUTO)) == AUTO_MOST, "never more than the most");
-  // Five close, the rest far off.
-  f32[] some = f32[].filled(30, 0.0 as~ f32);
-  for (i32 k = 10; k < 15; k++) { some[k] = (5000.0 - 10.0 * (k as f64)) as~ f32; }
-  open = reachable(some, REACH_AUTO);
-  t.ok(count(open) == 5 && open[10] && open[14], "as many as are close");
+  sharp[7] = 9000.0 as~ f32;
+  bool[] open = reachable(sharp, 50);
+  t.ok(open[7] && count(open) == REACH_LEAST, "still a choice");
+  t.ok(count(reachable(f32[].filled(30, 100.0 as~ f32), 90)) == 30, "all as good");
+  t.ok(count(reachable([5.0 as~ f32], 90)) == 1, "only one");
+  t.ok(reachable(f32[](), 90).len() == 0, "none at all");
   return t.report();
 }
 
-export string test_names() {
+export string test_offered() {
   Check t = Check.create();
-  t.ok(reachFrom(reachName(REACH_ALL)) == REACH_ALL && reachFrom(reachName(REACH_AUTO)) == REACH_AUTO, "all and auto");
-  for (i32 n = REACH_MIN; n <= REACH_MAX; n++) { t.ok(reachFrom(reachName(n)) == n, "top \{n}"); }
-  t.ok(reachFrom("1") == REACH_ALL && reachFrom("99") == REACH_ALL && reachFrom("") == REACH_ALL, "anything else is all");
+  t.ok(FILTER_POINTS.len() * FILTER_STEP == FILTER_MOST, "points for every filter");
+  t.ok(filterFrom(80) == 80 && filterFrom(10) == 10, "those offered");
+  t.ok(filterFrom(100) == 0 && filterFrom(5) == 0 && filterFrom(-10) == 0 && filterFrom(0) == 0, "anything else is none");
   return t.report();
 }
