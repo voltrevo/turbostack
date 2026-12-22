@@ -77,8 +77,45 @@ export f64 raceX(f64 w, f64 span, f64 ms) {
   return 43.0 + (right - 43.0) * (ms < 0.0 ? 0.0 : (ms > span ? span : ms)) / span;
 }
 
+/** What `raceX` drew at `x`, back in the units of `span`; past either end is that end. */
+export f64 raceAt(f64 w, f64 span, f64 x) {
+  f64 left = raceX(w, 1.0, 0.0);
+  f64 part = (x - left) / (raceX(w, 1.0, 1.0) - left);
+  return span * (part < 0.0 ? 0.0 : (part > 1.0 ? 1.0 : part));
+}
+
+/** The index in `at`, which rises, nearest to `v`: 0 when there are none. */
+export i32 nearestTo(Vec<f64> at, f64 v) {
+  i32 low = 0;
+  i32 high = at.len() - 1;
+  while (low < high) {
+    i32 mid = (low + high) / 2;
+    if (at.get(mid) < v) { low = mid + 1; } else { high = mid; }
+  }
+  return low > 0 && v - at.get(low - 1) <= at.get(low) - v ? low - 1 : low;
+}
+
 /** Board-adjusted scores after each placement, including a common empty start and signed extrema. */
 export void drawRace(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] times, f64 endMs, f64 w, f64 h) {
+  drawScores(svg, names, scores, times, endMs, w, h);
+  f64 span = endMs > 1.0 ? endMs : 1.0;
+  svg.attr("aria-label", "Board-adjusted scores at horizon 100: " + finalScores(names, scores) + ", over \{whole(span / 1000.0)} seconds");
+  string ink = "#b9bcc4";
+  svgPart(svg, "text", ["x", px(raceX(w, 1.0, 0.0)), "y", px(h - 8.0), "fill", ink, "font-size", "11"]).text("0 s");
+  svgPart(svg, "text", ["x", px(raceX(w, 1.0, 1.0)), "y", px(h - 8.0), "fill", ink, "font-size", "11", "text-anchor", "end"]).text("\{whole(span / 1000.0)} s");
+}
+
+string finalScores(string[] names, Vec<i32>[] scores) {
+  string label = "";
+  for (i32 side = 0; side < names.len(); side++) {
+    i32 n = scores[side].len();
+    if (n > 0) { label += (label.len() > 0 ? ", " : "") + "\{names[side]} \{thousands(scores[side].get(n - 1))}"; }
+  }
+  return label;
+}
+
+/** The scores alone, `times` in whatever `end` is measured in, with 21 pixels left under them for what goes there. */
+export void drawScores(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] times, f64 end, f64 w, f64 h) {
   while (svg.kids.len() > 0) { svg.kidAt(0).remove(); }
   f64 left = raceX(w, 1.0, 0.0);
   f64 right = raceX(w, 1.0, 1.0);
@@ -89,20 +126,14 @@ export void drawRace(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] 
   svg.attr("role", "img");
   i32 least = 0;
   i32 most = 0;
-  string label = "";
-  i32[] last = i32[].filled(names.len(), 0);
   for (i32 side = 0; side < names.len(); side++) {
-    if (scores[side].len() == 0) { continue; }
-    last[side] = scores[side].get(scores[side].len() - 1);
     for (i32 k = 0; k < scores[side].len(); k++) {
       i32 v = scores[side].get(k);
       if (v > most) { most = v; }
       if (v < least) { least = v; }
     }
-    label += (label.len() > 0 ? ", " : "") + "\{names[side]} \{thousands(last[side])}";
   }
-  f64 span = endMs > 1.0 ? endMs : 1.0;
-  svg.attr("aria-label", "Board-adjusted scores at horizon 100: " + label + ", over \{whole(span / 1000.0)} seconds");
+  f64 span = end > 1.0 ? end : 1.0;
   string ink = "#b9bcc4";
   if (most == least) { most = 1; least = -1; }
   f64 scale = (bottom - top) / ((most - least) as f64);
@@ -115,8 +146,6 @@ export void drawRace(Element svg, string[] names, Vec<i32>[] scores, Vec<f64>[] 
   }
   svgPart(svg, "line", ["x1", px(left), "y1", px(zero), "x2", px(right), "y2", px(zero), "stroke", "#858c99"]);
   svgPart(svg, "text", ["x", px(left - 4.0), "y", px(zero + 4.0), "fill", ink, "font-size", "10", "text-anchor", "end"]).text("0");
-  svgPart(svg, "text", ["x", px(left), "y", px(bottom + 13.0), "fill", ink, "font-size", "11"]).text("0 s");
-  svgPart(svg, "text", ["x", px(right), "y", px(bottom + 13.0), "fill", ink, "font-size", "11", "text-anchor", "end"]).text("\{whole(span / 1000.0)} s");
   f64[] ends = f64[].filled(names.len(), 0.0);
   for (i32 side = 0; side < names.len(); side++) {
     if (scores[side].len() == 0) { continue; }

@@ -23,13 +23,18 @@ import { ValueConfig, ValueNet } from "../src/value.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
 import { dualWeights } from "./dualweights.wac";
 import { ZEN_NOTE, Zen } from "../src/zen.wac";
-import { ROWS, cellsOf, coloured, drawRace, ordinal, px, raceX, render, svgPart, thousands, whole } from "./draw.wac";
+import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { handicapShown, multiplierOf } from "./room.wac";
 
 static i32 CELL = 24;
 static i32 THUMB = 6;
+/** The timeline: the scores over a band of what each move cost, on one axis and with one cursor through both. */
+static f64 SCORES_H = 98.0;
+static f64 COSTS_H = 26.0;
+/** A mistake, for the buttons that step between them: what the judge grades a mistake or worse. */
+static f64 MISTAKE = GRADE_BOUNDS[2];
 /** How much faster than it was played a game can be played back. */
 static f64[] SPEEDS = [1.0, 2.0, 4.0, 8.0];
 
@@ -83,18 +88,28 @@ static string STYLE = """
   .sides button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .rlayout { display: grid; grid-template-columns: 1fr; gap: 12px; justify-items: center; }
   .rboard { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; max-width: 26rem; }
-  .rboard canvas { height: max(270px, min(calc(100svh - 330px), 505px)); aspect-ratio: 10 / 16; border-radius: 10px; image-rendering: pixelated; }
+  .rboard canvas { height: max(270px, min(calc(100svh - var(--around)), 505px)); aspect-ratio: 10 / 16; border-radius: 10px; image-rendering: pixelated; }
+  .rlayout { --around: 440px; }
+  .rlayout.several { --around: 505px; }
+  .timeline { position: relative; width: 100%; height: 124px; background: #192835; border-radius: 10px; cursor: ew-resize;
+              touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; }
+  .timeline svg { display: block; pointer-events: none; }
+  .timeline:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The timeline to a keyboard and a screen reader. */
+  .timeline input { position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
   .transport { display: flex; gap: 6px; width: 100%; justify-content: center; }
   .transport button { min-height: 40px; min-width: 44px; padding: 0 10px; }
   .transport button.play { min-width: 84px; }
   .transport select { font: inherit; border-radius: 12px; border: 1px solid var(--rule); background: var(--card); color: var(--text); padding: 0 6px; }
-  .rboard input[type=range] { order: -1; width: 100%; accent-color: var(--accent); margin: 0; }
-  .rboard .where { order: -1; padding: 9px 14px; background: var(--card); border-radius: 10px; width: 100%; text-align: center; margin: 0; color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; }
-  .strip { display: flex; align-items: flex-end; height: 56px; gap: 0; margin: 8px 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
-  .strip i { flex: 1 1 0; min-width: 0; background: var(--rule); min-height: 2px; }
-  .strip i.great { background: var(--great); } .strip i.good { background: var(--good); } .strip i.meh { background: var(--meh); }
-  .strip i.bad { background: var(--bad); } .strip i.awful { background: var(--awful); }
-  .strip i.on { outline: 2px solid var(--text); outline-offset: 0; position: relative; z-index: 1; }
+  .rboard .where { order: -1; padding: 9px 14px; background: var(--card); border-radius: 10px; width: 100%; margin: 0; display: flex; justify-content: space-between; gap: 10px; white-space: nowrap; color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; }
+  .where b { font-weight: 700; } .where b.great { color: var(--great); } .where b.good { color: var(--good); } .where b.meh { color: var(--meh); }
+  .where b.bad { color: var(--bad); } .where b.awful { color: var(--awful); }
+  .transport .mistake { color: var(--awful); }
+  .transport button:disabled { opacity: .4; }
+  @media (max-width: 759px) {
+    .sides { flex-wrap: nowrap; overflow-x: auto; margin-inline: -12px; padding: 1px 12px; }
+    .sides button { flex: none; }
+  }
   .tally { margin: 0 0 8px; color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; }
   .tally b { color: var(--text); }
   .others { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
@@ -111,7 +126,7 @@ static string STYLE = """
   }
   @media (min-width: 760px) {
     .rlayout { grid-template-columns: auto minmax(20rem, 26rem); justify-content: center; align-items: start; gap: 20px; }
-    .rboard canvas { height: max(337px, min(calc(100svh - 330px), 606px)); }
+    .rboard canvas { height: max(337px, min(calc(100svh - var(--around)), 606px)); }
   }
 """;
 
@@ -276,6 +291,20 @@ i32 madeBy(Side side, f64 at) {
   return n;
 }
 
+/** The nearest mistake or worse before move `at` (`by` -1) or after it (1), of those judged so far: -1 for none. */
+i32 mistakeFrom(Side side, i32 at, i32 by) {
+  for (i32 k = at + by; k >= 0 && k < side.steps.len() && !side.model; k += by) {
+    Step s = side.steps.get(k);
+    if (s.judged && s.choice != s.best && s.loss >= MISTAKE) { return k; }
+  }
+  return -1;
+}
+
+/** A grade's colour on the timeline's dark ground, where the page's own are too deep to see. */
+string gradeTint(string grade) {
+  return grade == "great" ? "#48e2bf" : (grade == "good" ? "#addb62" : (grade == "meh" ? "#ffce54" : (grade == "bad" ? "#ff924c" : "#ff616b")));
+}
+
 /** A time from the start, as minutes and seconds. */
 string clockOf(f64 ms) {
   i32 s = ms > 0.0 ? (ms / 1000.0) as~ i32 : 0;
@@ -322,16 +351,22 @@ export async i32 reviewMain(Page page, string style, string where) {
   boardCol.attr("class", "rboard");
   Element canvas = boardCol.append("canvas");
   canvas.attr("role", "img");
-  Element slider = boardCol.append("input");
+  // The scores and what each move cost, scrubbed anywhere along them. The slider is the same thing to a keyboard.
+  Element timeline = boardCol.append("div");
+  timeline.attr("class", "timeline");
+  Element plot = timeline.append("svg");
+  plot.attr("aria-hidden", "true");
+  Element slider = timeline.append("input");
   slider.attr("type", "range");
   slider.attr("min", "1");
   slider.attr("step", "1");
   slider.attr("aria-label", "Move");
   Element transport = boardCol.append("div");
   transport.attr("class", "transport");
-  Element firstButton = transport.append("button");
-  firstButton.text("|◀");
-  firstButton.attr("aria-label", "First move");
+  Element worseBefore = transport.append("button");
+  worseBefore.attr("class", "mistake");
+  worseBefore.attr("aria-label", "Previous mistake");
+  worseBefore.text("◀ !");
   Element prevButton = transport.append("button");
   prevButton.text("◀");
   prevButton.attr("aria-label", "Move before");
@@ -341,9 +376,10 @@ export async i32 reviewMain(Page page, string style, string where) {
   Element nextButton = transport.append("button");
   nextButton.text("▶");
   nextButton.attr("aria-label", "Next move");
-  Element lastButton = transport.append("button");
-  lastButton.text("▶|");
-  lastButton.attr("aria-label", "Last move");
+  Element worseAfter = transport.append("button");
+  worseAfter.attr("class", "mistake");
+  worseAfter.attr("aria-label", "Next mistake");
+  worseAfter.text("! ▶");
   Element speedPick = transport.append("select");
   speedPick.attr("aria-label", "Playback speed");
   string[] speedNames = ["1×", "2×", "4×", "8×"];
@@ -354,9 +390,11 @@ export async i32 reviewMain(Page page, string style, string where) {
   }
   Element whereLine = boardCol.append("p");
   whereLine.attr("class", "where");
+  Element whereMove = whereLine.append("span");
+  Element whereGrade = whereLine.append("b");
   Element keysLine = boardCol.append("p");
   keysLine.attr("class", "help");
-  keysLine.text("← → step · Space plays · Home and End");
+  keysLine.text("Drag the graph to scrub · ← → step · Space plays · Home and End");
 
   Element panel = layout.append("div");
   panel.attr("class", "panel");
@@ -380,15 +418,10 @@ export async i32 reviewMain(Page page, string style, string where) {
   Element linesDd = stat(nowStats, "Lines");
   Element lostDd = stat(nowStats, "Points lost so far");
   Element timeDd = stat(nowStats, "Time");
-
-  Element raceCard = panel.append("section");
-  raceCard.attr("class", "card hidden");
-  raceCard.append("h2").text("Board-adjusted score");
-  Element current = raceCard.append("div");
-  Element raceBox = raceCard.append("div");
-  raceBox.attr("class", "racebox");
-  Element race = raceBox.append("svg");
-  Element note = raceCard.append("p");
+  Element adjustedRow = nowStats.append("div");
+  adjustedRow.append("dt").text("Board-adjusted score");
+  Element adjustedDd = adjustedRow.append("dd");
+  Element note = nowCard.append("p");
   note.attr("class", "note");
   note.text(ZEN_NOTE);
 
@@ -404,10 +437,6 @@ export async i32 reviewMain(Page page, string style, string where) {
   gameTitle.text("The whole game");
   Element tally = gameCard.append("p");
   tally.attr("class", "tally");
-  Element strip = gameCard.append("div");
-  strip.attr("class", "strip");
-  strip.attr("role", "img");
-  strip.attr("aria-label", "The points each move cost, in order");
   Element worstTitle = gameCard.append("h2");
   worstTitle.text("Costliest moves");
   Element worstList = gameCard.append("div");
@@ -422,8 +451,23 @@ export async i32 reviewMain(Page page, string style, string where) {
   bool playAsked = false;
   i32 sideAsked = -1;
   i32 speed = 0;
-  firstButton.on("click", Listen.none(), (ElementEvent e) => { jump = 0; });
-  lastButton.on("click", Listen.none(), (ElementEvent e) => { jump = 1000000; });
+  i32 mistakeBy = 0;
+  worseBefore.on("click", Listen.none(), (ElementEvent e) => { mistakeBy = -1; });
+  worseAfter.on("click", Listen.none(), (ElementEvent e) => { mistakeBy = 1; });
+  f64 scrubX = -1.0;
+  bool scrubbing = false;
+  timeline.on("pointerdown", Listen.keys("capture"), (ElementEvent e) => { scrubbing = true; scrubX = e.x as f64; });
+  timeline.on("pointermove", Listen.none(), (ElementEvent e) => { if (scrubbing) { scrubX = e.x as f64; } });
+  timeline.on("pointerup", Listen.none(), (ElementEvent e) => { scrubbing = false; });
+  timeline.on("pointercancel", Listen.none(), (ElementEvent e) => { scrubbing = false; });
+  // Drawn in the timeline's own CSS pixels, again whenever they change.
+  f64 plotW = 0.0;
+  bool plotDirty = true;
+  timeline.on("resize", Listen.none(), (ElementEvent e) => {
+    f64 ratio = parseNumber(e.value);
+    f64 w = (e.x as f64) / (ratio > 0.0 ? ratio : 1.0);
+    if (w != plotW && w > 0.0) { plotW = w; plotDirty = true; }
+  });
   prevButton.on("click", Listen.none(), (ElementEvent e) => { stepBy = -1; });
   nextButton.on("click", Listen.none(), (ElementEvent e) => { stepBy = 1; });
   playButton.on("click", Listen.none(), (ElementEvent e) => { playAsked = true; });
@@ -574,10 +618,10 @@ export async i32 reviewMain(Page page, string style, string where) {
     finish();
     return 0;
   }
-  layout.attr("class", "rlayout");
+  bool several = sides.len() > 1;
+  layout.attr("class", several ? "rlayout several" : "rlayout");
 
   // The sides to choose between, and the others' boards, when there is more than one.
-  bool several = sides.len() > 1;
   Element[] sideButtons = Element[].filled(sides.len(), sidesRow);
   Element[] otherTiles = Element[].filled(sides.len(), othersList);
   Element[] otherCanvases = Element[].filled(sides.len(), othersList);
@@ -603,8 +647,9 @@ export async i32 reviewMain(Page page, string style, string where) {
       otherTiles[i] = tile;
     }
   }
-  raceCard.attr("class", "card");
   if (zenRace) { note.text(ZEN_NOTE + (kind == "m-" ? " Handicaps apply to the full score." : "") + " Negative scores count as zero for standings."); }
+  // A match's score is the board-adjusted one already.
+  adjustedRow.attr("class", zenRace ? "hidden" : "");
   Zen zen = Zen.create();
   string[] who = string[].filled(sides.len(), "");
   Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());
@@ -618,14 +663,19 @@ export async i32 reviewMain(Page page, string style, string where) {
     for (i32 k = 0; k < side.steps.len(); k++) {
       Step s = side.steps.get(k);
       scores.push(whole(zen.adjusted(s.cs[s.choice]) * side.handicap));
-      times.push(s.at);
-      if (s.at > end) { end = s.at; }
+      // A match is laid out by its clock, so its sides line up; a game alone by its moves, so a long think takes no room.
+      f64 x = several ? s.at : (k + 1) as f64;
+      times.push(x);
+      if (x > end) { end = x; }
     }
     sc[i] = scores;
     tm[i] = times;
   }
-  drawRace(race, who, sc, tm, end, 340.0, 130.0);
-  Element cursor = svgPart(race, "line", ["y1", "10", "y2", "109", "stroke", "#fff", "stroke-dasharray", "2 3"]);
+  Element cursor = plot;
+  Element knob = plot;
+  // Opened on what cost the most. Where that is still to be judged (a room's match keeps no verdicts) the steepest fall
+  // of the board-adjusted score stands in for it, being known already.
+  bool opening = true;
 
   i32 sel = 0;
   i32 at = 0;
@@ -637,6 +687,7 @@ export async i32 reviewMain(Page page, string style, string where) {
   // The moves of the side shown still to be judged are judged in order, from here.
   i32 judgeFrom = 0;
   Element[] bars = Element[]();
+  bool barsDirty = true;
 
   while (true) {
     if (closed) { finish(); return 0; }
@@ -656,6 +707,24 @@ export async i32 reviewMain(Page page, string style, string where) {
     }
     Side side = sides.get(sel);
     i32 count = side.steps.len();
+    if (opening && !sideChanged) { opening = false; }
+    if (opening && sideChanged && count > 0) {
+      f64 most = -1.0;
+      for (i32 k = 0; k < count && !side.model; k++) {
+        Step s = side.steps.get(k);
+        f64 cost = s.judged ? s.loss : ((k > 0 ? sc[sel].get(k - 1) : 0) - sc[sel].get(k)) as f64;
+        if (cost > most) { most = cost; at = k; }
+      }
+    }
+    if (scrubX >= 0.0) {
+      if (plotW > 0.0) { jump = nearestTo(tm[sel], raceAt(plotW, end, scrubX)); }
+      scrubX = -1.0;
+    }
+    if (mistakeBy != 0) {
+      i32 to = mistakeFrom(side, at, mistakeBy);
+      if (to >= 0) { jump = to; }
+      mistakeBy = 0;
+    }
     if (jump >= 0) {
       at = jump >= count ? count - 1 : jump;
       jump = -1;
@@ -699,16 +768,8 @@ export async i32 reviewMain(Page page, string style, string where) {
       judgeFrom = 0;
       slider.attr("max", "\{count}");
       for (i32 i = 0; i < sideButtons.len() && several; i++) { sideButtons[i].attr("class", i == sel ? "on" : ""); }
-      while (strip.kids.len() > 0) { strip.kidAt(0).remove(); }
-      bars = Element[].filled(count, strip);
-      for (i32 k = 0; k < count; k++) {
-        i32 which = k;
-        Element bar = strip.append("i");
-        bar.on("click", Listen.none(), (ElementEvent e) => { jump = which; });
-        bars[k] = bar;
-      }
+      plotDirty = true;
       gameTitle.text(several ? (side.you ? "Your game" : side.name + "'s game") : "The whole game");
-      strip.attr("class", side.model ? "strip hidden" : "strip");
       worstTitle.attr("class", side.model ? "hidden" : "");
       worstList.attr("class", side.model ? "worst hidden" : "worst");
     }
@@ -741,26 +802,37 @@ export async i32 reviewMain(Page page, string style, string where) {
       }
     }
 
+    if (plotDirty && plotW > 0.0) {
+      plotDirty = false;
+      dirty = true;
+      barsDirty = true;
+      drawScores(plot, who, sc, tm, end, plotW, SCORES_H + 13.0);
+      plot.attr("height", px(SCORES_H + COSTS_H));
+      f64 left = raceX(plotW, 1.0, 0.0);
+      f64 right = raceX(plotW, 1.0, 1.0);
+      f64 wide = (right - left) / (count as f64);
+      wide = wide > 8.0 ? 7.0 : (wide > 3.0 ? wide - 1.0 : (wide < 1.5 ? 1.5 : wide));
+      bars = Element[].filled(count, plot);
+      for (i32 k = 0; k < count; k++) {
+        bars[k] = svgPart(plot, "rect", ["x", px(raceX(plotW, end, tm[sel].get(k)) - wide / 2.0), "width", px(wide), "y", "0", "height", "0"]);
+      }
+      cursor = svgPart(plot, "line", ["y1", "4", "y2", px(SCORES_H + COSTS_H - 2.0), "stroke", "#fff", "stroke-width", "1.5"]);
+      knob = svgPart(plot, "circle", ["cy", "7", "r", "5", "fill", "#fff"]);
+    }
+
     if (tallyDirty) {
       tallyDirty = false;
+      barsDirty = true;
       i32 judged = 0;
       i32 best = 0;
       f64 lost = 0.0;
       Vec<i32> order = Vec.create();
       for (i32 k = 0; k < count; k++) {
         Step s = side.steps.get(k);
-        if (!s.judged) {
-          bars[k].attr("class", k == at ? "on" : "");
-          bars[k].attr("style", null);
-          continue;
-        }
+        if (!s.judged) { continue; }
         judged++;
         lost += s.loss;
         if (s.choice == s.best) { best++; }
-        f64 tall = s.loss > 1000.0 ? 100.0 : s.loss / 10.0;
-        bars[k].attr("class", gradeClassFor(s.choice == s.best, s.loss) + (k == at ? " on" : ""));
-        bars[k].attr("style", "height: \{whole(tall < 6.0 ? 6.0 : tall)}%");
-        bars[k].attr("title", "Move \{s.number}: " + gradeFor(s.choice == s.best, s.loss));
         if (s.loss < GRADE_BOUNDS[1]) { continue; }
         i32 into = order.len();
         order.push(k);
@@ -797,21 +869,34 @@ export async i32 reviewMain(Page page, string style, string where) {
       dirty = true;
     }
 
+    if (barsDirty && bars.len() == count) {
+      barsDirty = false;
+      for (i32 k = 0; k < count; k++) {
+        Step s = side.steps.get(k);
+        if (!s.judged || side.model) { continue; }
+        f64 tall = (COSTS_H - 4.0) * (s.loss > 1000.0 ? 1.0 : s.loss / 1000.0);
+        if (tall < 2.0) { tall = 2.0; }
+        bars[k].attr("y", px(SCORES_H + COSTS_H - 2.0 - tall));
+        bars[k].attr("height", px(tall));
+        bars[k].attr("fill", gradeTint(gradeClassFor(s.choice == s.best, s.loss)));
+      }
+    }
+
     if (dirty) {
       dirty = false;
       Step s = side.steps.get(at);
-      for (i32 k = 0; k < count; k++) {
-        Step sk = side.steps.get(k);
-        string cls = sk.judged ? gradeClassFor(sk.choice == sk.best, sk.loss) : "";
-        bars[k].attr("class", k == at ? cls + " on" : cls);
-      }
       bool differs = s.judged && s.choice != s.best;
       canvas.pixels(10 * CELL, ROWS * CELL,
                     render(s.colours, CELL, s.piece, cellsOf(s.ps[s.choice]), i32[](), differs ? cellsOf(s.ps[s.best]) : i32[](), true, false));
       canvas.attr("aria-label", "The board at move \{s.number}, piece \{pieceName(s.piece)}");
       slider.prop("value", "\{at + 1}");
       playButton.text(playing ? "Pause" : "Play");
-      whereLine.text("Move \{at + 1} of \{count} · piece \{pieceName(s.piece)} · \{clockOf(s.at)}");
+      slider.attr("aria-valuetext", "Move \{at + 1} of \{count}" + (s.judged && !side.model ? ", " + gradeFor(s.choice == s.best, s.loss) : ""));
+      whereMove.text("Move \{at + 1} of \{count} · \{pieceName(s.piece)} · \{clockOf(s.at)}");
+      whereGrade.attr("class", s.judged && !side.model ? gradeClassFor(s.choice == s.best, s.loss) : "");
+      whereGrade.text(side.model ? "" : (!s.judged ? "Judging…" : gradeFor(s.choice == s.best, s.loss) + (s.choice == s.best || whole(s.loss) == 0 ? "" : " · −" + thousands(whole(s.loss)))));
+      worseBefore.attr("disabled", mistakeFrom(side, at, -1) < 0 ? "" : null);
+      worseAfter.attr("disabled", mistakeFrom(side, at, 1) < 0 ? "" : null);
       verdictTitle.text((several ? side.name + " · " : "") + "Move \{s.number}");
       if (side.model) {
         gradeLine.attr("class", "grade wait");
@@ -835,16 +920,13 @@ export async i32 reviewMain(Page page, string style, string where) {
                      + (s.ms >= 0.0 ? " · \{whole(s.ms / 100.0) / 10}.\{whole(s.ms / 100.0) % 10} s to decide" : ""));
         legend.text(s.choice == s.best ? "Filled: the move played, and the model's" : "Filled: the move played · outlined: the model's");
       }
-      string x = px(raceX(340.0, end, s.at));
-      cursor.attr("x1", x);
-      cursor.attr("x2", x);
-      string values = "";
-      for (i32 i = 0; i < sides.len(); i++) {
-        if (sc[i].len() == 0) { continue; }
-        i32 n = i == sel ? at + 1 : madeBy(sides.get(i), s.at);
-        values += (values.len() > 0 ? " · " : "") + who[i] + " " + thousands(n == 0 ? 0 : sc[i].get(n - 1));
+      if (plotW > 0.0) {
+        string x = px(raceX(plotW, end, tm[sel].get(at)));
+        cursor.attr("x1", x);
+        cursor.attr("x2", x);
+        knob.attr("cx", x);
       }
-      current.text(values);
+      adjustedDd.text(thousands(sc[sel].get(at)));
       Board after = s.cs[s.choice];
       scoreDd.text(thousands(zenRace ? sc[sel].get(at) : after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
       linesDd.text("\{after.linesCleared}");
