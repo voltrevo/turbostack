@@ -260,7 +260,8 @@ export async i32 main(Page page) {
         while (grid.kids.len() > 0) { grid.kidAt(0).remove(); }
       }
       graphed = false;
-      lobbyWho.text(who.len() > 0 ? (room.game > 0 ? "Match \{room.game + 1} · in the room: " : "In the room: ") + who : "Nobody is in the room yet.");
+      lobbyWho.text((who.len() > 0 ? (room.game > 0 ? "Match \{room.game + 1} · in the room: " : "In the room: ") + who : "Nobody is in the room yet.")
+                    + (room.filter > 0 ? " · bad moves filtered \{room.filter}%" : ""));
     }
 
     // The boards: a tile a seat.

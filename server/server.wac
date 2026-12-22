@@ -1100,7 +1100,7 @@ async void merge(Sys sys, Config c, string from, string to, i64 now) {
 // What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"watch":0|1}`,
 // `{"t":"move","n":…,"choice":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
 // `{"t":"leave"}` from one with a seat. The room's host — its first seat whose player is connected — also sends
-// `{"t":"start"}`, `{"t":"handicap","seat":…,"k":…}` (a notch, `server/match.wac`), `{"t":"suggest","do":"apply"|"never"}` for the handicaps the
+// `{"t":"start"}`, `{"t":"handicap","seat":…,"k":…}` (a notch, `server/match.wac`), `{"t":"filter","percent":…}`, `{"t":"suggest","do":"apply"|"never"}` for the handicaps the
 // room suggests, and `{"t":"again"}` once a match is done, which sets the room gathering for its next: a new match
 // with a new record, the same seats, and whoever joins or leaves meanwhile. What it hears: `room` (everything, on arriving), `you` (its seat),
 // `roster`, `count`, `go`, `piece` (its own, two ahead), `placed`, `lead`, `won`, `done`, and `no` with a reason.
@@ -1350,7 +1350,7 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     tellAll(room, m.snapshot(now));
     return;
   }
-  // The rest is the first seat's to say: the handicaps, the suggestion of them, and the next match.
+  // The rest is the first seat's to say: the handicaps, the filter, the suggestion of them, and the next match.
   if (t == "handicap") {
     i64 seat = wholeOf(v.member("seat"));
     if (me.seat != m.host() || seat < 0 as i64 || seat >= m.seats.len() as i64) { return; }
@@ -1358,6 +1358,12 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     f64 notch = v.member("k")?.number() ?? 1.0e9;
     if (notch != notch.floor() || notch < 0.0 - (NOTCHES as f64) || notch > (NOTCHES as f64)) { return; }
     if (m.handicap(seat as~ i32, notch as~ i32)) { tellAll(room, m.snapshot(now)); }
+    return;
+  }
+  if (t == "filter") {
+    i64 percent = wholeOf(v.member("percent"));
+    if (me.seat != m.host() || percent < 0 as i64 || percent > 100 as i64) { return; }
+    if (m.filtered(percent as~ i32)) { tellAll(room, m.snapshot(now)); }
     return;
   }
   if (t == "suggest") {
@@ -1571,7 +1577,7 @@ string raceFields(Seat s) {
 /** A finished match written down, and added to the history of every player in it who has an account. */
 async void saveMatch(Sys sys, Config c, Match m, string id) {
   string name = "\{m.startAt}-\{id}";
-  string summary = "{\"id\":\"\{name}\",\"start\":\{m.startAt},\"end\":\{m.endAt},\"of\":\{m.seats.len()}}\n";
+  string summary = "{\"id\":\"\{name}\",\"start\":\{m.startAt},\"end\":\{m.endAt},\"of\":\{m.seats.len()},\"filter\":\{m.filter}}\n";
   string moves = "";
   for (i32 i = 0; i < m.seats.len(); i++) {
     Seat s = m.seats.get(i);

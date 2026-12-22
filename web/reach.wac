@@ -1,11 +1,8 @@
 // Which of a piece's placements the aim can reach: all of them, or those left by a filter that drops the worst. A help
-// for free play and the timer; every placement is still valued, graded and logged as before.
+// for free play and the timer, and a room's host can set one for everyone in it; every placement is still valued, graded and logged as before.
 
+import { FILTER_STEP } from "../src/filter.wac";
 import { topOf } from "./judge.wac";
-
-/** The filters offered are multiples of this many percent, from it to `FILTER_MOST`; 0 is none. */
-export static i32 FILTER_STEP = 10;
-export static i32 FILTER_MOST = 90;
 
 /** However strong the filter, there is still a choice to make. */
 export static i32 REACH_LEAST = 2;
@@ -27,9 +24,4 @@ export bool[] reachable(f32[] q, i32 percent) {
   for (i32 k = 0; k < q.len(); k++) { open[k] = ((q[top[0]] - q[k]) as f64) < points; }
   for (i32 k in top) { open[k] = true; }
   return open;
-}
-
-/** `percent` if it is a filter offered, and otherwise none. */
-export i32 filterFrom(i32 percent) {
-  return percent > 0 && percent <= FILTER_MOST && percent % FILTER_STEP == 0 ? percent : 0;
 }

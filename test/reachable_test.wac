@@ -1,5 +1,6 @@
 import { Check } from "./check.wac";
-import { FILTER_MOST, FILTER_POINTS, FILTER_STEP, REACH_LEAST, filterFrom, reachable } from "../web/reach.wac";
+import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
+import { FILTER_POINTS, REACH_LEAST, reachable } from "../web/reach.wac";
 
 i32 count(bool[] open) {
   i32 n = 0;

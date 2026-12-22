@@ -3,6 +3,7 @@
 import { Check } from "./check.wac";
 import { Board, Placement } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
+import { RoomView } from "../web/room.wac";
 import { COUNT_MS, DONE, LOBBY, MAX_SEATS, Match, PLAYING, Seat, handicapText, multiplierOf, notchOf } from "../server/match.wac";
 
 /** A match of `n` seats, started at time 0: its first piece is at `COUNT_MS`. */
@@ -244,7 +245,9 @@ export string test_a_room_plays_again_with_the_same_seats() {
   m.join("bob", "", "b");
   t.ok(m.again(9) is null, "not before a match is done");
   m.handicap(1, 7);
+  m.filtered(80);
   Match next = played(m, [300, 100]);
+  t.ok(next.filter == 80, "the filter kept");
   t.ok(next.state == LOBBY && next.seats.len() == 2 && next.games == 1, "gathering again");
   Seat bob = next.seats.get(1);
   t.ok(bob.token == "b" && bob.handicap == multiplierOf(7) && bob.place == 0 && bob.board.score == 0 && bob.count() == 0, "seats and handicaps kept, boards new");
@@ -306,5 +309,28 @@ export string test_a_lead_is_as_hard_to_build_with_a_handicap_as_without() {
   scored(plain, 1, 500, 1000 as i64);
   f64 without = plain.leadOf(plain.standing(), 10000 as i64);
   t.ok(with > without - 0.001 && with < without + 0.001 && m.standing()[0] == 0, "the same lead: \{with} and \{without}");
+  return t.report();
+}
+
+export string test_a_filter_is_the_rooms() {
+  Check t = Check.create();
+  Match m = Match.create(7);
+  m.join("ann", "", "a");
+  m.join("bob", "", "b");
+  RoomView seen = RoomView.create();
+  seen.hear(m.snapshot(0 as i64), 0.0);
+  t.ok(seen.filter == 0, "none to begin with");
+  t.ok(m.filtered(80) && !m.filtered(85) && !m.filtered(100) && !m.filtered(-10) && m.filter == 80, "only one that is offered");
+  seen.hear(m.snapshot(0 as i64), 0.0);
+  t.ok(seen.filter == 80, "and the room is told");
+  t.ok(m.filtered(0) && m.filtered(50), "taken off, and set again");
+  m.start(0 as i64);
+  t.ok(!m.filtered(20) && m.filter == 50, "not once the match has started");
+  m.tick(COUNT_MS);
+  RoomView back = RoomView.create();
+  back.hear(m.snapshot(COUNT_MS), 0.0);
+  t.ok(back.filter == 50, "told to a player who comes back");
+  seen.hear("{\"t\":\"room\",\"state\":0,\"seats\":[]}", 0.0);
+  t.ok(seen.filter == 0, "an older server says none");
   return t.report();
 }
