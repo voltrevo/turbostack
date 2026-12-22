@@ -50,7 +50,8 @@ Node aboutArticle() {
         <p>Every move you make is judged by a neural network that learned the game from nothing but self-play. It shows
           where your move ranks, what it expects it to cost, and what it would have done instead. Everything that does
           this, from the training loop on a GPU to the page in your browser, is written in one language.</p>
-        <p>Open Help while playing to colour-code the placement or see the AI’s choice.</p>
+        <p>Open Help while playing to colour-code the placement see the AI’s choice, or limit
+          your choices to the better ones.</p>
       </header>
 
       <section>
@@ -203,7 +204,7 @@ Node aboutArticle() {
             sequence;</li>
           <li>the value of every placement the piece had, your choice, and the model's;</li>
           <li>how long you took, whether preview assistance was enabled, whether the mistake warning was on and stopped
-            this move first, whether the piece was the easier of two, whether the move replaced one you took back,
+            this move first, whether the piece was the easier of two, how far your choices were limited, whether the move replaced one you took back,
             whether you used a mouse or touch, whether you locked the rotation, and, with the timer on, its level, the
             time you had and the lives you had left;</li>
           <li>the server's time when it arrived.</li>

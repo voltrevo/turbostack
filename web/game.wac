@@ -104,6 +104,7 @@ import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
+import { REACH_ALL, REACH_AUTO, REACH_MAX, REACH_MIN, reachFrom, reachName, reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
 import { RATE, landing, tick, clearing, bell, droop, fall, win, music } from "./sounds.wac";
@@ -302,8 +303,30 @@ f64[] spreadOut(f64[] centres) {
   return p;
 }
 
-/** For each pixel of the board drawn at `cell`, the placement whose target (in `targets`) is nearest: its region. */
-i32[] regionsOf(Placement[] ps, f64[] targets, i32 grid, i32 cell) {
+/** Where the aim picks each placement by: its centre, with the `open` ones spread apart among themselves when `spread`. */
+f64[] targetsOf(f64[] centres, bool[] open, bool spread) {
+  if (!spread) { return centres; }
+  Vec<f64> some = Vec.create();
+  for (i32 k = 0; k < open.len(); k++) {
+    if (!open[k]) { continue; }
+    some.push(centres[2 * k]);
+    some.push(centres[2 * k + 1]);
+  }
+  f64[] apart = spreadOut(some.toArray());
+  f64[] out = f64[].filled(centres.len(), 0.0);
+  out.copyFrom(centres, 0, 0, centres.len());
+  i32 at = 0;
+  for (i32 k = 0; k < open.len(); k++) {
+    if (!open[k]) { continue; }
+    out[2 * k] = apart[2 * at];
+    out[2 * k + 1] = apart[2 * at + 1];
+    at++;
+  }
+  return out;
+}
+
+/** For each pixel of the board drawn at `cell`, the open placement whose target (in `targets`) is nearest: its region. */
+i32[] regionsOf(Placement[] ps, f64[] targets, bool[] open, i32 grid, i32 cell) {
   i32 w = 10 * cell;
   i32 h = ROWS * cell;
   i32[] out = i32[].filled(w * h, -1);
@@ -311,7 +334,7 @@ i32[] regionsOf(Placement[] ps, f64[] targets, i32 grid, i32 cell) {
     f64 i = ((y as f64) + 0.5) / (cell as f64) + (TOP_ROW as f64);
     for (i32 x = 0; x < w; x++) {
       f64 j = ((x as f64) + 0.5) / (cell as f64);
-      out[y * w + x] = closest(ps, targets, grid, i, j);
+      out[y * w + x] = closest(ps, targets, open, grid, i, j);
     }
   }
   return out;
@@ -322,7 +345,7 @@ i32[] regionsOf(Placement[] ps, f64[] targets, i32 grid, i32 cell) {
  * `regionsOf`), the one aimed at (`k`) more strongly, the edges between regions dark, and each target a dot. The
  * cells of `ghost` are left as they are, so the move aimed at still shows.
  */
-void tintRegions(Placement[] ps, i32 grid, u8[] px, i32[] region, f64[] targets, i32 cell, i32 k, i32[] ghost) {
+void tintRegions(Placement[] ps, bool[] open, i32 grid, u8[] px, i32[] region, f64[] targets, i32 cell, i32 k, i32[] ghost) {
   i32 w = 10 * cell;
   i32 h = ROWS * cell;
   bool[] keep = bool[].filled(200, false);
@@ -350,7 +373,7 @@ void tintRegions(Placement[] ps, i32 grid, u8[] px, i32[] region, f64[] targets,
     }
   }
   for (i32 t = 0; t < targets.len() / 2; t++) {
-    if (grid != 0 && ps[t].grid != grid) { continue; }
+    if (!open[t] || (grid != 0 && ps[t].grid != grid)) { continue; }
     f64 cy = (targets[2 * t] - (TOP_ROW as f64)) * (cell as f64);
     f64 cx = targets[2 * t + 1] * (cell as f64);
     for (i32 y = (cy as~ i32) - 4; y <= (cy as~ i32) + 4; y++) {
@@ -916,6 +939,10 @@ static string STYLE = """
   .assist button { margin-top: 12px; }
   .assist button[aria-pressed] { display: flex; align-items: center; justify-content: space-between;
     gap: 12px; text-align: left; padding: 14px; background: var(--bg); }
+  .assist label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
+    padding: 14px; background: var(--bg); border: 1px solid var(--rule); border-radius: 12px; }
+  .assist label select { flex: none; font: inherit; font-weight: 700; background: var(--card); color: inherit;
+    padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; }
   .assist b, .assist small { display: block; }
   .assist small { color: var(--muted); font-weight: 400; margin-top: 4px; }
   .assist button.undo:disabled { opacity: .45; cursor: default; }
@@ -1805,6 +1832,18 @@ export async i32 main(Page page) {
     label.append("small").text(helpNotes[x]);
     toggles[x] = toggle;
   }
+  Element reachRow = helpCard.append("label");
+  Element reachLabel = reachRow.append("span");
+  reachLabel.append("b").text("Limit choices");
+  reachLabel.append("small").text("Aim only at the AI’s top picks. Auto varies how many.");
+  Element reachPick = reachRow.append("select");
+  reachPick.attr("aria-label", "Limit choices");
+  for (i32 x = REACH_MIN - 2; x <= REACH_MAX; x++) {
+    i32 value = x == REACH_MIN - 2 ? REACH_ALL : (x == REACH_MIN - 1 ? REACH_AUTO : x);
+    Element option = reachPick.append("option");
+    option.attr("value", reachName(value));
+    option.text(value == REACH_ALL ? "Off" : (value == REACH_AUTO ? "Auto" : "Top \{value}"));
+  }
   Element undoButton = helpCard.append("button");
   undoButton.attr("class", "undo");
   undoButton.text("Undo last move");
@@ -2009,6 +2048,8 @@ export async i32 main(Page page) {
   bool coloursOn = false;
   bool warnOn = false;
   bool easyOn = false;
+  // What the aim can reach (`reach.wac`), in free play and with the timer.
+  i32 reach = REACH_ALL;
   // The placement the mistake warning stopped, and what it said: the same placement again is placed.
   i32 warnedK = -1;
   string warnedText = "";
@@ -2331,6 +2372,7 @@ export async i32 main(Page page) {
   toggles[1].on("click", Listen.none(), (ElementEvent e) => { showAI = !showAI; helpChanged = true; });
   toggles[2].on("click", Listen.none(), (ElementEvent e) => { warnOn = !warnOn; helpChanged = true; });
   toggles[3].on("click", Listen.none(), (ElementEvent e) => { easyOn = !easyOn; helpChanged = true; });
+  reachPick.on("input", Listen.none(), (ElementEvent e) => { reach = reachFrom(e.value); helpChanged = true; });
   undoButton.on("click", Listen.none(), (ElementEvent e) => { undoAsked = true; });
   app.on("keydown", Listen.none(), (ElementEvent e) => {
     touched = true;
@@ -2504,6 +2546,8 @@ export async i32 main(Page page) {
   coloursOn = assistance.indexOf("colour") >= 0;
   warnOn = assistance.indexOf("warn") >= 0;
   easyOn = assistance.indexOf("easy") >= 0;
+  if (assistance.indexOf("reach=") >= 0) { reach = reachFrom(assistance.slice(assistance.indexOf("reach=") + 6, assistance.len())); }
+  reachPick.prop("value", reachName(reach));
   toggles[0].attr("aria-pressed", coloursOn ? "true" : "false");
   toggles[1].attr("aria-pressed", showAI ? "true" : "false");
   toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
@@ -2609,6 +2653,8 @@ export async i32 main(Page page) {
   // Where the aim picks placements by: `centres`, or spread apart (a dev option); and the region of each, by pixel,
   // worked out when first drawn.
   f64[] targets = f64[]();
+  // Whether the aim can reach each placement.
+  bool[] open = bool[]();
   i32[] regionMap = i32[]();
   f64 shownAt = 0.0;
   Vec<Move> moves = Vec.create();
@@ -2670,7 +2716,7 @@ export async i32 main(Page page) {
 
   fn<i32()> hovered = () => {
     if (ps.len() == 0 || placeI < -50.0) { return -1; }
-    return closest(ps, lockedGrid == 0 ? targets : centres, lockedGrid, placeI, placeJ);
+    return closest(ps, lockedGrid == 0 ? targets : centres, open, lockedGrid, placeI, placeJ);
   };
 
   while (true) {
@@ -2685,7 +2731,7 @@ export async i32 main(Page page) {
     // A dev option changed: this piece's targets and regions again, and the options kept for next time.
     if (devChanged) {
       devChanged = false;
-      targets = spreadOn ? spreadOut(centres) : centres;
+      targets = targetsOf(centres, open, spreadOn);
       regionMap = i32[]();
       dirty = true;
       if (canSave) {
@@ -3060,7 +3106,8 @@ export async i32 main(Page page) {
           string savedHow = "\"hint\":\{savedRow.indexOf("\"hint\":true") >= 0},\"input\":\"\{textIn(savedRow, "input")}\",\"step\":\{whole(numberIn(savedRow, "step"))}"
                           + ",\"level\":\{whole(numberIn(savedRow, "level"))},\"limit\":\{whole(numberIn(savedRow, "limit"))},\"bank\":\{whole(numberIn(savedRow, "bank"))},\"lives\":\{whole(numberIn(savedRow, "lives"))}"
                           + ",\"warn\":\{savedRow.indexOf("\"warn\":true") >= 0},\"warned\":\{savedRow.indexOf("\"warned\":true") >= 0}"
-                          + ",\"easy\":\{rowEasy},\"retry\":\{savedRow.indexOf("\"retry\":true") >= 0}";
+                          + ",\"easy\":\{rowEasy},\"retry\":\{savedRow.indexOf("\"retry\":true") >= 0}"
+                          + ",\"reach\":\"\{textIn(savedRow, "reach").len() > 0 ? textIn(savedRow, "reach") : "all"}\"";
           // The lives a timed game had left, as its last move says.
           if (numberIn(savedRow, "limit") > 0.0) { lives = numberIn(savedRow, "lives") as~ i32; }
           // Shared already, when it was played: it is not sent again.
@@ -3130,7 +3177,8 @@ export async i32 main(Page page) {
           centres[2 * k] = c[0];
           centres[2 * k + 1] = c[1];
         }
-        targets = spreadOn ? spreadOut(centres) : centres;
+        open = reachable(q, roomOn || aiLevel >= 0 ? REACH_ALL : reach);
+        targets = targetsOf(centres, open, spreadOn);
         regionMap = i32[]();
         lockedGrid = 0;
         turns = 0;
@@ -3184,9 +3232,17 @@ export async i32 main(Page page) {
       toggles[1].attr("aria-pressed", showAI ? "true" : "false");
       toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
+      // The piece in play goes by a changed limit at once, unlocked if its orientation has nothing left to reach.
+      if (ps.len() > 0) {
+        open = reachable(q, roomOn || aiLevel >= 0 ? REACH_ALL : reach);
+        targets = targetsOf(centres, open, spreadOn);
+        regionMap = i32[]();
+        if (hovered() < 0) { lockedGrid = 0; }
+      }
       if (canSave) {
         await page.sys.writeFile("turbostack-help.txt", ((coloursOn ? "colour" : "") + (showAI ? " outline" : "")
-                                                    + (warnOn ? " warn" : "") + (easyOn ? " easy" : "")).toBytes());
+                                                    + (warnOn ? " warn" : "") + (easyOn ? " easy" : "")
+                                                    + " reach=" + reachName(reach)).toBytes());
       }
     }
     bool assisted = !roomOn && aiLevel < 0 && (showAI || coloursOn || warnOn);
@@ -3926,7 +3982,7 @@ export async i32 main(Page page) {
       rotateAsked--;
       i32 current = hovered();
       if (over || paused || current < 0 || introOpen || helpOpen || redAskOpen) { continue; }
-      lockedGrid = nextGrid(ps, current);
+      lockedGrid = nextGrid(ps, open, current);
       turns++;
       regionMap = i32[]();
       dirty = true;
@@ -4313,7 +4369,8 @@ export async i32 main(Page page) {
         string how = "\"hint\":\{assisted},\"input\":\"\{aimedByFinger ? "touch" : "mouse"}\",\"step\":\{turns}"
                    + ",\"level\":\{timerOn ? timerLevel : -1},\"limit\":\{timerOn && moves.len() > 0 ? whole(timerLimit) : 0},\"bank\":\{timerOn ? whole(timerBank) : 0}"
                    + ",\"lives\":\{timerOn ? lives : 0},\"ai\":\{aiLevel}" + (roomOn ? ",\"room\":\"\{room.id}\"" : "")
-                   + ",\"warn\":\{warning},\"warned\":\{warnedThis},\"easy\":\{pieceEasy && !roomOn},\"retry\":\{number <= undoneTo}";
+                   + ",\"warn\":\{warning},\"warned\":\{warnedThis},\"easy\":\{pieceEasy && !roomOn},\"retry\":\{number <= undoneTo}"
+                   + ",\"reach\":\"\{roomOn || aiLevel >= 0 ? "all" : reachName(reach)}\"";
         // What is left of this piece's time goes to the next, up to one cycle.
         bankNext = timerOn ? (moves.len() == 0 || timerLeft >= timerCycle ? timerCycle : (timerLeft > 0.0 ? timerLeft : 0.0)) : 0.0;
         if (roomOn) {
@@ -4376,8 +4433,8 @@ export async i32 main(Page page) {
       u8[] drawn = renderPreview(colours, CELL, piece < 0 ? 0 : piece, i32[](), ghost, outline, false, ending, tint);
       if (regionsOn && !over && ps.len() > 0) {
         f64[] points = lockedGrid == 0 ? targets : centres;
-        if (regionMap.len() == 0) { regionMap = regionsOf(ps, points, lockedGrid, CELL); }
-        tintRegions(ps, lockedGrid, drawn, regionMap, points, CELL, k, ghost);
+        if (regionMap.len() == 0) { regionMap = regionsOf(ps, points, open, lockedGrid, CELL); }
+        tintRegions(ps, open, lockedGrid, drawn, regionMap, points, CELL, k, ghost);
       }
       canvas.pixels(10 * CELL, ROWS * CELL, drawn);
       // The aim and a line to the ghost's centre, in rows and columns from the board's top-left.
@@ -4396,7 +4453,7 @@ export async i32 main(Page page) {
       }
       pieceLine.attr("class", ending ? "piece warning" : "piece " + mood);
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
-      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn ? "on" : ""));
+      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || reach != REACH_ALL ? "on" : ""));
       rotateButton.attr("aria-pressed", lockedGrid == 0 ? "false" : "true");
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");

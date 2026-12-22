@@ -1,0 +1,44 @@
+import { Check } from "./check.wac";
+import { REACH_ALL, REACH_AUTO, REACH_MAX, REACH_MIN, AUTO_LEAST, AUTO_MOST, reachFrom, reachName, reachable } from "../web/reach.wac";
+
+i32 count(bool[] open) {
+  i32 n = 0;
+  for (bool o in open) { if (o) { n++; } }
+  return n;
+}
+
+export string test_top() {
+  Check t = Check.create();
+  f32[] q = [10.0 as~ f32, 50.0 as~ f32, 30.0 as~ f32, 40.0 as~ f32, 20.0 as~ f32];
+  t.ok(count(reachable(q, REACH_ALL)) == 5, "all");
+  bool[] open = reachable(q, 2);
+  t.ok(count(open) == 2 && open[1] && open[3], "the two best");
+  t.ok(count(reachable(q, 20)) == 5, "more than there are");
+  t.ok(reachable(f32[](), 5).len() == 0, "none at all");
+  t.ok(reachable(f32[](), REACH_AUTO).len() == 0, "none at all, auto");
+  return t.report();
+}
+
+export string test_auto() {
+  Check t = Check.create();
+  // One good placement, then a cliff: still a choice to make.
+  f32[] sharp = f32[].filled(30, 0.0 as~ f32);
+  sharp[7] = 5000.0 as~ f32;
+  bool[] open = reachable(sharp, REACH_AUTO);
+  t.ok(open[7] && count(open) == AUTO_LEAST, "never fewer than the least");
+  t.ok(count(reachable(f32[].filled(30, 100.0 as~ f32), REACH_AUTO)) == AUTO_MOST, "never more than the most");
+  // Five close, the rest far off.
+  f32[] some = f32[].filled(30, 0.0 as~ f32);
+  for (i32 k = 10; k < 15; k++) { some[k] = (5000.0 - 10.0 * (k as f64)) as~ f32; }
+  open = reachable(some, REACH_AUTO);
+  t.ok(count(open) == 5 && open[10] && open[14], "as many as are close");
+  return t.report();
+}
+
+export string test_names() {
+  Check t = Check.create();
+  t.ok(reachFrom(reachName(REACH_ALL)) == REACH_ALL && reachFrom(reachName(REACH_AUTO)) == REACH_AUTO, "all and auto");
+  for (i32 n = REACH_MIN; n <= REACH_MAX; n++) { t.ok(reachFrom(reachName(n)) == n, "top \{n}"); }
+  t.ok(reachFrom("1") == REACH_ALL && reachFrom("99") == REACH_ALL && reachFrom("") == REACH_ALL, "anything else is all");
+  return t.report();
+}
