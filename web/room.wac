@@ -9,6 +9,7 @@
 import { json.parse, json.JsonValue } from "wac";
 import { Zen, raceLead, racePoints } from "../src/zen.wac";
 import { Vec } from "core";
+import { filterFrom } from "../src/filter.wac";
 import { Board, Placement } from "../src/board.wac";
 import { cellsOf, coloured } from "./draw.wac";
 
@@ -183,16 +184,18 @@ export struct RoomView {
    * `again` when a finished room starts gathering for its next match.
    */
   Vec<string> events;
-  /** How many matches the room has finished, and the seat that starts them and sets the handicaps. */
+  /** How many matches the room has finished, and the seat that starts them and sets the handicaps and the filter. */
   i32 game;
   i32 host;
   /** The handicaps the room suggests, a seat each, or none. */
   f64[] suggest;
+  /** The percentage of bad moves filtered out for everyone here (`web/reach.wac`), 0 for none. */
+  i32 filter;
 
   Zen zen;
 
   RoomView create() {
-    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), true, Vec.create(), 0, 0, f64[](), Zen.create());
+    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), true, Vec.create(), 0, 0, f64[](), 0, Zen.create());
   }
 
   /** The match's clock at the page's time `now`. */
@@ -266,6 +269,7 @@ export struct RoomView {
       this.state = intOf(v.member("state"), LOBBY);
       this.game = intOf(v.member("game"), 0);
       this.host = intOf(v.member("host"), 0);
+      this.filter = filterFrom(intOf(v.member("filter"), 0));
       auto suggested = v.member("suggest")?.array();
       this.suggest = f64[].filled(suggested is null ? 0 : suggested!.len(), 1.0);
       for (i32 i = 0; i < this.suggest.len(); i++) { this.suggest[i] = multiplierOf(intOf(suggested!.get(i), 0)); }

@@ -104,7 +104,8 @@ import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
 import { reviewMain } from "./review.wac";
-import { FILTER_MOST, FILTER_STEP, filterFrom, reachable } from "./reach.wac";
+import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
+import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
 import { RATE, landing, tick, clearing, bell, droop, fall, win, music } from "./sounds.wac";
@@ -301,6 +302,15 @@ f64[] spreadOut(f64[] centres) {
     }
   }
   return p;
+}
+
+/** The filters on bad moves, as `pick`'s options. */
+void offerFilters(Element pick) {
+  for (i32 percent = 0; percent <= FILTER_MOST; percent += FILTER_STEP) {
+    Element option = pick.append("option");
+    option.attr("value", "\{percent}");
+    option.text(percent == 0 ? "Off" : "\{percent}%");
+  }
 }
 
 /** Where the aim picks each placement by: its centre, with the `open` ones spread apart among themselves when `spread`. */
@@ -939,9 +949,13 @@ static string STYLE = """
   .assist button { margin-top: 12px; }
   .assist button[aria-pressed] { display: flex; align-items: center; justify-content: space-between;
     gap: 12px; text-align: left; padding: 14px; background: var(--bg); }
-  .assist label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
+  .assist label, .roomfilter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
     padding: 14px; background: var(--bg); border: 1px solid var(--rule); border-radius: 12px; }
-  .assist label select { flex: none; font: inherit; font-weight: 700; background: var(--card); color: inherit;
+  .roomfilter { margin: 0 0 12px; }
+  .roomfilter.hidden, .roomfilter .hidden { display: none; }
+  .roomfilter b { display: block; }
+  .roomfilter small { display: block; color: var(--muted); margin-top: 4px; }
+  .assist label select, .roomfilter select { flex: none; font: inherit; font-weight: 700; background: var(--card); color: inherit;
     padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; }
   .assist b, .assist small { display: block; }
   .assist small { color: var(--muted); font-weight: 400; margin-top: 4px; }
@@ -1838,11 +1852,7 @@ export async i32 main(Page page) {
   filterLabel.append("small").text("Drop roughly this share of moves, worst first.");
   Element filterPick = filterRow.append("select");
   filterPick.attr("aria-label", "Filter bad moves");
-  for (i32 percent = 0; percent <= FILTER_MOST; percent += FILTER_STEP) {
-    Element option = filterPick.append("option");
-    option.attr("value", "\{percent}");
-    option.text(percent == 0 ? "Off" : "\{percent}%");
-  }
+  offerFilters(filterPick);
   Element undoButton = helpCard.append("button");
   undoButton.attr("class", "undo");
   undoButton.text("Undo last move");
@@ -1895,6 +1905,16 @@ export async i32 main(Page page) {
   roomCodeInput.attr("aria-label", "A room's code");
   Element roomWho = roomAskCard.append("div");
   roomWho.attr("class", "roomwho hidden");
+  // The room's filter: the host's to set, and shown to the others when there is one.
+  Element roomFilter = roomAskCard.append("label");
+  roomFilter.attr("class", "roomfilter hidden");
+  Element roomFilterLabel = roomFilter.append("span");
+  roomFilterLabel.append("b").text("Filter bad moves");
+  roomFilterLabel.append("small").text("For everyone: drop roughly this share of moves, worst first.");
+  Element roomFilterPick = roomFilter.append("select");
+  roomFilterPick.attr("aria-label", "Filter bad moves for everyone");
+  offerFilters(roomFilterPick);
+  Element roomFilterSaid = roomFilter.append("b");
   // The handicaps the room suggests, to whoever sets them: taken, put off until the next match, or never asked again.
   Element roomSuggest = roomAskCard.append("div");
   roomSuggest.attr("class", "roomsuggest hidden");
@@ -2708,10 +2728,15 @@ export async i32 main(Page page) {
   // or "later", which only puts the suggestion away until the next match), and the end card's button.
   i32 handicapSeat = -1;
   i32 handicapTo = 0;
+  i32 roomFilterTo = -1;
+  roomFilterPick.on("input", Listen.none(), (ElementEvent e) => { roomFilterTo = filterFrom(parseInt(e.value)); });
   string suggestAsked = "";
   bool suggestLater = false;
   bool endAsked = false;
   bool endHosting = false;
+
+  // The filter play goes by: the room's in a room, none against the AI, and otherwise the player's own.
+  fn<i32()> filtering = () => { return roomOn ? room.filter : (aiLevel >= 0 ? 0 : filter); };
 
   fn<i32()> hovered = () => {
     if (ps.len() == 0 || placeI < -50.0) { return -1; }
@@ -2755,6 +2780,12 @@ export async i32 main(Page page) {
         roomSock[0].send("{\"t\":\"handicap\",\"seat\":\{handicapSeat},\"k\":\{handicapTo}}");
       }
       handicapSeat = -1;
+    }
+    if (roomFilterTo >= 0) {
+      if (roomOn && roomSock.len() > 0 && room.state == LOBBY && room.you == room.host) {
+        roomSock[0].send("{\"t\":\"filter\",\"percent\":\{roomFilterTo}}");
+      }
+      roomFilterTo = -1;
     }
     if (suggestAsked.len() > 0) {
       if (suggestAsked == "later") {
@@ -3176,7 +3207,7 @@ export async i32 main(Page page) {
           centres[2 * k] = c[0];
           centres[2 * k + 1] = c[1];
         }
-        open = reachable(q, roomOn || aiLevel >= 0 ? 0 : filter);
+        open = reachable(q, filtering());
         targets = targetsOf(centres, open, spreadOn);
         regionMap = i32[]();
         lockedGrid = 0;
@@ -3233,7 +3264,7 @@ export async i32 main(Page page) {
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
       // The piece in play goes by a changed filter at once, unlocked if its orientation has nothing left to reach.
       if (ps.len() > 0) {
-        open = reachable(q, roomOn || aiLevel >= 0 ? 0 : filter);
+        open = reachable(q, filtering());
         targets = targetsOf(centres, open, spreadOn);
         regionMap = i32[]();
         if (hovered() < 0) { lockedGrid = 0; }
@@ -3646,7 +3677,7 @@ export async i32 main(Page page) {
       string roster = "";
       for (i32 x = 0; x < room.seats.len(); x++) { roster += nameOf(room.seats.get(x)) + (room.seats.get(x).here ? "+" : "-") + room.seats.get(x).scaled() + "\n"; }
       for (f64 x in room.suggest) { roster += " \{x}"; }
-      roster += " host \{room.host} match \{room.game} \{suggestLater}";
+      roster += " host \{room.host} match \{room.game} \{suggestLater} filter \{room.filter}";
       string screenKey = screen + " " + roomCode + " \{room.you} " + roster + roomTroubled;
       if (screenKey != roomScreen) {
         roomScreen = screenKey;
@@ -3659,6 +3690,11 @@ export async i32 main(Page page) {
         bool hosting = lobby && room.you == room.host;
         bool suggested = hosting && !suggestLater && room.suggest.len() == room.seats.len();
         roomSuggest.attr("class", suggested ? "roomsuggest" : "roomsuggest hidden");
+        roomFilter.attr("class", lobby && (hosting || room.filter > 0) ? "roomfilter" : "roomfilter hidden");
+        roomFilterPick.attr("class", hosting ? "" : "hidden");
+        roomFilterPick.prop("value", "\{room.filter}");
+        roomFilterSaid.attr("class", hosting ? "hidden" : "");
+        roomFilterSaid.text("\{room.filter}%");
         roomInvite.attr("class", lobby || late ? "note" : "note hidden");
         roomCreate.attr("class", screen == "ask" ? "" : "hidden");
         roomTrouble.text(roomTroubled);
@@ -4369,7 +4405,7 @@ export async i32 main(Page page) {
                    + ",\"level\":\{timerOn ? timerLevel : -1},\"limit\":\{timerOn && moves.len() > 0 ? whole(timerLimit) : 0},\"bank\":\{timerOn ? whole(timerBank) : 0}"
                    + ",\"lives\":\{timerOn ? lives : 0},\"ai\":\{aiLevel}" + (roomOn ? ",\"room\":\"\{room.id}\"" : "")
                    + ",\"warn\":\{warning},\"warned\":\{warnedThis},\"easy\":\{pieceEasy && !roomOn},\"retry\":\{number <= undoneTo}"
-                   + ",\"filter\":\{roomOn || aiLevel >= 0 ? 0 : filter}";
+                   + ",\"filter\":\{filtering()}";
         // What is left of this piece's time goes to the next, up to one cycle.
         bankNext = timerOn ? (moves.len() == 0 || timerLeft >= timerCycle ? timerCycle : (timerLeft > 0.0 ? timerLeft : 0.0)) : 0.0;
         if (roomOn) {

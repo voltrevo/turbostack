@@ -1,0 +1,10 @@
+// The filters on bad moves offered to a player (`web/reach.wac`) and to a room (`server/match.wac`), each a percentage.
+
+/** The filters are multiples of this many percent, from it to `FILTER_MOST`; 0 is none. */
+export static i32 FILTER_STEP = 10;
+export static i32 FILTER_MOST = 90;
+
+/** `percent` if it is a filter offered, and otherwise none. */
+export i32 filterFrom(i32 percent) {
+  return percent > 0 && percent <= FILTER_MOST && percent % FILTER_STEP == 0 ? percent : 0;
+}
