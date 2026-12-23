@@ -71,6 +71,12 @@ export struct Zen {
     return (v * 1000.0) as f64;
   }
 
+  f64[] forecasts(this, Board[] bs) {
+    f64[] out = f64[].filled(bs.len(), 0.0);
+    for (i32 k = 0; k < bs.len(); k++) { out[k] = this.forecast(bs[k]); }
+    return out;
+  }
+
   f64 adjusted(this, Board b) { return (b.score as f64) + this.forecast(b) - this.empty; }
 }
 

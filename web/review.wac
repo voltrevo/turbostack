@@ -16,13 +16,14 @@ import { Page, Element, ElementEvent, Listen, Origin } from "web";
 import { Result, Vec } from "core";
 import { Board, Placement, pieceName } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
+import { luckSaid } from "../src/luck.wac";
 import { SpatialNet } from "../src/spatial.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
 import { judgeNet } from "./judgenet.wac";
 import { ZEN_NOTE, Zen } from "../src/zen.wac";
 import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
-import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn, luckOf } from "./lines.wac";
 import { handicapShown, multiplierOf } from "./room.wac";
 
 static i32 CELL = 24;
@@ -314,6 +315,18 @@ Element stat(Element parent, string label) {
   return row.append("dd");
 }
 
+/** The luck a game's moves were played with, in words; "" for none. */
+string luckIn(Vec<string> rows) {
+  f64 low = 0.0;
+  f64 high = 0.0;
+  for (i32 i = 0; i < rows.len(); i++) {
+    f64 l = luckOf(rows.get(i), "luck");
+    if (i == 0 || l < low) { low = l; }
+    if (i == 0 || l > high) { high = l; }
+  }
+  return luckSaid(low, high);
+}
+
 /** The review of the game the address names, `where` after its `review-`; `style` is the game's own. */
 export async i32 reviewMain(Page page, string style, string where) {
   page.title("TurboStack · a game looked back over");
@@ -555,7 +568,8 @@ export async i32 reviewMain(Page page, string style, string where) {
         }
       } else {
         string how = textIn(solo, "how");
-        title.text(timed ? "A timed game at level \{whole(numberIn(first, "level"))}" : "Free play");
+        string lucky = luckIn(rows);
+        title.text((timed ? "A timed game at level \{whole(numberIn(first, "level"))}" : "Free play") + (lucky.len() > 0 ? " · " + lucky : ""));
         sub.text("\{thousands(mine.score)} points · \{mine.cleared} lines · \{mine.steps.len()} pieces"
                  + (how == "cleared" ? " · cleared all 130 lines" : (how == "topped" ? " · topped out" : (how == "timeout" ? " · ran out of time" : (how == "unfinished" ? " · left unfinished" : ""))))
                  + when);

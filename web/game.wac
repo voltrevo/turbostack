@@ -99,9 +99,10 @@ import { judgeNet } from "./judgenet.wac";
 import { RaceSide } from "./airace.wac";
 import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
-import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { recordedAiScore, recordedScore, ago, luckOf, numberIn, pushLines, textIn, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
+import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckNumber, luckSaid, luckOdds, luckText } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
@@ -574,7 +575,8 @@ bool isMatch(string row) { return textIn(row, "how") == "room" || textIn(row, "h
 /**
  * Your games: the newest first, five unless `all`, each its score, lines, share of best moves and points lost a piece,
  * how it ended and when; above them the best score and how the last five compare with the five before. `rows` is the
- * server's answer: its clock, then a summary a game, oldest first.
+ * server's answer: its clock, then a summary a game, oldest first. Games played with luck are listed and marked, and
+ * left out of the best score and the comparison.
  */
 void showHistory(Element summary, Element list, Element more, string[] rows, bool all, fn<void(string)> open, fn<void(string)> review) {
   while (list.kids.len() > 0) { list.kidAt(0).remove(); }
@@ -585,15 +587,18 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     more.attr("class", "hidden");
     return;
   }
-  i32 bestScore = recordedScore(rows[1]);
+  i32 bestScore = 0;
+  i32 even = 0;
   for (i32 i = 1; i < rows.len(); i++) {
+    if (wasLucky(rows[i])) { continue; }
     i32 sc = recordedScore(rows[i]);
-    if (sc > bestScore) { bestScore = sc; }
+    if (even == 0 || sc > bestScore) { bestScore = sc; }
+    even++;
   }
   string trend = "";
   // The trend is of games judged move by move: matches are listed, but have no points lost to compare.
   Vec<string> judged = Vec.create();
-  for (i32 i = 1; i < rows.len(); i++) { if (!isMatch(rows[i])) { judged.push(rows[i]); } }
+  for (i32 i = 1; i < rows.len(); i++) { if (!isMatch(rows[i]) && !wasLucky(rows[i])) { judged.push(rows[i]); } }
   if (judged.len() >= 2) {
     i32 recent = judged.len() < 10 ? judged.len() / 2 : 5;
     f64 a = 0.0;
@@ -604,7 +609,8 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     }
     trend = " · lately −\{thousands(whole(a / (recent as f64)))} a piece (before: −\{thousands(whole(b / (recent as f64)))})";
   }
-  summary.text("\{games} game\{games == 1 ? "" : "s"} · best score \{thousands(bestScore)}" + trend);
+  summary.text("\{games} game\{games == 1 ? "" : "s"}" + (even > 0 ? " · best score \{thousands(bestScore)}" : "")
+               + (even > 0 && even < games ? " without luck" : "") + trend);
   for (i32 i = rows.len() - 1; i >= 1 && (all || i > rows.len() - 6); i--) {
     string row = rows[i];
     f64 pieces = numberIn(row, "pieces");
@@ -637,6 +643,7 @@ void showHistory(Element summary, Element list, Element more, string[] rows, boo
     entry.appendText(" · \{whole(numberIn(row, "lines"))} lines · \{pieces > 0.0 ? whole(100.0 * numberIn(row, "best") / pieces) : 0}% best · −\{thousands(whole(lostPer(row)))} a piece");
     Element when = entry.append("span");
     when.text((how == "cleared" ? "cleared all 130 lines" : (how == "topped" ? "topped out" : (how == "timeout" ? "ran out of time" : "left unfinished")))
+              + (wasLucky(row) ? " · " + luckSaid(luckOf(row, "luckLow"), luckOf(row, "luckHigh")) : "")
               + " · " + ago(now - numberIn(row, "end")) + " · ");
     reviewButton(when, "g-\{whole64(numberIn(row, "start"))}-\{whole(numberIn(row, "seed"))}", "review", review);
   }
@@ -973,6 +980,13 @@ static string STYLE = """
   .assist label select, .roomfilter select { flex: none; font: inherit; font-weight: 700; background: var(--card); color: inherit;
     padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; }
   .assist b, .assist small { display: block; }
+  .assist .luck { display: block; }
+  .assist .luck b { display: flex; justify-content: space-between; }
+  .assist .luck input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 6px 0 -8px;
+    background: radial-gradient(circle, var(--muted) 5px, transparent 6px), linear-gradient(var(--rule), var(--rule)) center / 100% 6px no-repeat;
+    border-radius: 8px; touch-action: pan-y; cursor: pointer; }
+  .assist .luck input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); }
+  .assist .luck input::-moz-range-thumb { width: 26px; height: 26px; border: none; border-radius: 50%; background: var(--accent); }
   .assist small { color: var(--muted); font-weight: 400; margin-top: 4px; }
   .assist button.undo:disabled { opacity: .45; cursor: default; }
   .assist .undonote { margin: 6px 2px 0; color: var(--muted); font-size: .85rem; }
@@ -1869,6 +1883,19 @@ export async i32 main(Page page) {
     label.append("small").text(helpNotes[x]);
     toggles[x] = toggle;
   }
+  Element luckRow = helpCard.append("label");
+  luckRow.attr("class", "luck");
+  Element luckLabel = luckRow.append("span");
+  Element luckName = luckLabel.append("b");
+  luckName.append("span").text("Luck");
+  Element luckShown = luckName.append("span");
+  luckLabel.append("small").text("Kinder or crueller pieces for your board, from the next one. The expected score ignores it.");
+  Element luckSlide = luckRow.append("input");
+  luckSlide.attr("type", "range");
+  luckSlide.attr("min", luckNumber(0.0 - LUCK_MOST));
+  luckSlide.attr("max", luckNumber(LUCK_MOST));
+  luckSlide.attr("step", luckNumber(LUCK_STEP));
+  luckSlide.attr("aria-label", "Luck");
   Element filterRow = helpCard.append("label");
   Element filterLabel = filterRow.append("span");
   filterLabel.append("b").text("Filter bad moves");
@@ -2077,6 +2104,11 @@ export async i32 main(Page page) {
   bool easyOn = false;
   // The percentage of placements the aim cannot reach (`reach.wac`), in free play and with the timer: 0 for none.
   i32 filter = 0;
+  // How kind the deal is (`src/luck.wac`), in free play and with the timer; and the game and count of moves it was last
+  // changed at, which tell a change made since the last move from a setting left over from another device or game.
+  f64 luck = 0.0;
+  string luckSetAt = "";
+  bool luckMoved = false;
   // The placement the mistake warning stopped, and what it said: the same placement again is placed.
   i32 warnedK = -1;
   string warnedText = "";
@@ -2089,6 +2121,11 @@ export async i32 main(Page page) {
   // A piece to deal again, after its move was taken back; and whether the piece now dealt was the easier of two.
   i32 forcedPiece = -1;
   bool pieceEasy = false;
+  // The luck the piece now dealt was dealt with, and that of the next: settled as a move is placed, and by the last
+  // move of a game picked up, so the piece in hand is the same wherever it is dealt.
+  f64 pieceLuck = 0.0;
+  f64 nextLuck = 0.0;
+  bool nextSettled = false;
   bool helpChanged = false;
   bool helpOpen = false;
   bool choosing = false;
@@ -2397,7 +2434,28 @@ export async i32 main(Page page) {
   toggles[0].on("click", Listen.none(), (ElementEvent e) => { coloursOn = !coloursOn; helpChanged = true; });
   toggles[1].on("click", Listen.none(), (ElementEvent e) => { showAI = !showAI; helpChanged = true; });
   toggles[2].on("click", Listen.none(), (ElementEvent e) => { warnOn = !warnOn; helpChanged = true; });
-  toggles[3].on("click", Listen.none(), (ElementEvent e) => { easyOn = !easyOn; helpChanged = true; });
+  toggles[3].on("click", Listen.none(), (ElementEvent e) => {
+    easyOn = !easyOn;
+    // Two ways of choosing the piece: one at a time.
+    if (easyOn && luck != 0.0) { luck = 0.0; luckMoved = true; }
+    helpChanged = true;
+  });
+  // A finger that lands on the slider to scroll the sheet has moved it by then: what was set comes back.
+  f64 luckHeld = 0.0;
+  bool easyHeld = false;
+  luckSlide.on("pointerdown", Listen.none(), (ElementEvent e) => { luckHeld = luck; easyHeld = easyOn; });
+  luckSlide.on("pointercancel", Listen.none(), (ElementEvent e) => {
+    luck = luckHeld;
+    easyOn = easyHeld;
+    luckMoved = true;
+    helpChanged = true;
+  });
+  luckSlide.on("input", Listen.none(), (ElementEvent e) => {
+    luck = luckFrom(parseNumber(e.value));
+    if (luck != 0.0) { easyOn = false; }
+    luckMoved = true;
+    helpChanged = true;
+  });
   filterPick.on("input", Listen.none(), (ElementEvent e) => { filter = filterFrom(parseInt(e.value)); helpChanged = true; });
   undoButton.on("click", Listen.none(), (ElementEvent e) => { undoAsked = true; });
   app.on("keydown", Listen.none(), (ElementEvent e) => {
@@ -2567,6 +2625,16 @@ export async i32 main(Page page) {
   easyOn = assistance.indexOf("easy") >= 0;
   if (assistance.indexOf("filter=") >= 0) { filter = filterFrom(parseInt(assistance.slice(assistance.indexOf("filter=") + 7, assistance.len()))); }
   filterPick.prop("value", "\{filter}");
+  if (assistance.indexOf("luck=") >= 0) {
+    // `luck=<level>@<start>/<moves>`: the level, and when it was set.
+    string[] kept = splitOn(splitOn(assistance.slice(assistance.indexOf("luck=") + 5, assistance.len()), 32 as u8)[0], 64 as u8);
+    luck = luckFrom(parseNumber(kept[0]));
+    if (kept.len() > 1) { luckSetAt = kept[1]; }
+    if (luck != 0.0) { easyOn = false; }
+  }
+  luckSlide.prop("value", luckNumber(luck));
+  luckShown.text(luckText(luck));
+  luckSlide.attr("aria-valuetext", luckText(luck));
   toggles[0].attr("aria-pressed", coloursOn ? "true" : "false");
   toggles[1].attr("aria-pressed", showAI ? "true" : "false");
   toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
@@ -2737,6 +2805,8 @@ export async i32 main(Page page) {
 
   // The filter play goes by: the room's in a room, none against the AI, and otherwise the player's own.
   fn<i32()> filtering = () => { return roomOn ? room.filter : (aiLevel >= 0 ? 0 : filter); };
+  // The luck the game goes by: none against the AI or in a room, where everyone has the same pieces.
+  fn<f64()> luckNow = () => { return roomOn || aiLevel >= 0 ? 0.0 : luck; };
 
   fn<i32()> hovered = () => {
     if (ps.len() == 0 || placeI < -50.0) { return -1; }
@@ -3041,6 +3111,7 @@ export async i32 main(Page page) {
       colours = u8[].filled(200, 0 as u8);
       pieces = Pieces.seeded(seed);
       forcedPiece = -1;
+      nextSettled = false;
       warnedK = -1;
       redK = -1;
       undoneTo = 0;
@@ -3119,8 +3190,9 @@ export async i32 main(Page page) {
           i32 pc = pieces.next();
           // Dealt the easier of two: the second is drawn too, and the one kept is the one saved.
           bool rowEasy = savedRow.indexOf("\"easy\":true") >= 0;
-          if (rowEasy) {
-            pieces.next();
+          if (rowEasy) { pieces.next(); }
+          // Dealt by luck: one draw, but the sequence alone does not say which piece it came to.
+          if (rowEasy || luckOf(savedRow, "luck") != 0.0) {
             pc = numberIn(savedRow, "piece") as~ i32;
             if (pc < 0 || pc > 6) { break; }
           }
@@ -3138,7 +3210,8 @@ export async i32 main(Page page) {
                           + ",\"level\":\{whole(numberIn(savedRow, "level"))},\"limit\":\{whole(numberIn(savedRow, "limit"))},\"bank\":\{whole(numberIn(savedRow, "bank"))},\"lives\":\{whole(numberIn(savedRow, "lives"))}"
                           + ",\"warn\":\{savedRow.indexOf("\"warn\":true") >= 0},\"warned\":\{savedRow.indexOf("\"warned\":true") >= 0}"
                           + ",\"easy\":\{rowEasy},\"retry\":\{savedRow.indexOf("\"retry\":true") >= 0}"
-                          + ",\"filter\":\{filterFrom(whole(numberIn(savedRow, "filter")))}";
+                          + ",\"filter\":\{filterFrom(whole(numberIn(savedRow, "filter")))}"
+                          + ",\"luck\":\{luckNumber(luckOf(savedRow, "luck"))},\"nextLuck\":\{luckNumber(luckOf(savedRow, "nextLuck"))}";
           // The lives a timed game had left, as its last move says.
           if (numberIn(savedRow, "limit") > 0.0) { lives = numberIn(savedRow, "lives") as~ i32; }
           // Shared already, when it was played: it is not sent again.
@@ -3153,6 +3226,15 @@ export async i32 main(Page page) {
         }
         if (moves.len() > 0) {
           if (board.finished) { over = true; }
+          // The piece in hand is dealt as it was, and the game goes on with the luck it had, unless this device has
+          // changed that since the last move.
+          nextLuck = luckOf(resumeRows.get(moves.len()), "nextLuck");
+          nextSettled = true;
+          if (luck != nextLuck && luckSetAt != "\{started}/\{moves.len()}") {
+            luck = nextLuck;
+            if (luck != 0.0) { easyOn = false; }
+            helpChanged = true;
+          }
           quick.text("Picked up your saved game at move \{moves.len() + 1}.");
           // Only a running clock needs a pause on restore.
           if (!over) {
@@ -3178,12 +3260,15 @@ export async i32 main(Page page) {
         // The piece of a move taken back, dealt again as it was.
         piece = forcedPiece;
         forcedPiece = -1;
+        nextSettled = false;
       } else if (roomOn) {
         piece = room.pieces.get(roomBase + moves.len());
       } else {
-        piece = pieces.next();
+        pieceLuck = nextSettled && aiLevel < 0 ? nextLuck : luckNow();
+        nextSettled = false;
+        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => room.zen.forecasts(after))) : pieces.next();
         // Easier pieces: two dealt, and the one the model likes better for this board kept.
-        pieceEasy = easyOn && aiLevel < 0;
+        pieceEasy = easyOn && aiLevel < 0 && pieceLuck == 0.0;
         if (pieceEasy) {
           i32 other = pieces.next();
           if (pieceValue(net, board, other) > pieceValue(net, board, piece)) { piece = other; }
@@ -3264,6 +3349,13 @@ export async i32 main(Page page) {
       toggles[1].attr("aria-pressed", showAI ? "true" : "false");
       toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
+      luckSlide.prop("value", luckNumber(luck));
+      luckShown.text(luckText(luck));
+      luckSlide.attr("aria-valuetext", luckText(luck));
+      if (luckMoved) {
+        luckMoved = false;
+        luckSetAt = "\{started}/\{moves.len()}";
+      }
       // The piece in play goes by a changed filter at once, unlocked if its orientation has nothing left to reach.
       if (ps.len() > 0) {
         open = reachable(q, filtering());
@@ -3274,7 +3366,7 @@ export async i32 main(Page page) {
       if (canSave) {
         await page.sys.writeFile("turbostack-help.txt", ((coloursOn ? "colour" : "") + (showAI ? " outline" : "")
                                                     + (warnOn ? " warn" : "") + (easyOn ? " easy" : "")
-                                                    + " filter=\{filter}").toBytes());
+                                                    + " luck=\{luckNumber(luck)}@\{luckSetAt} filter=\{filter}").toBytes());
       }
     }
     bool assisted = !roomOn && aiLevel < 0 && (showAI || coloursOn || warnOn);
@@ -4322,6 +4414,9 @@ export async i32 main(Page page) {
         colours = m.colours;
         pieces.state = m.dealt;
         forcedPiece = m.piece;
+        pieceLuck = luckOf(m.how, "luck");
+        // A setting changed since is still this device's, one move back.
+        if (luck != pieceLuck) { luckMoved = true; helpChanged = true; }
         pieceEasy = m.how.indexOf("\"easy\":true") >= 0;
         piece = -1;
         ps = Placement[]();
@@ -4415,11 +4510,13 @@ export async i32 main(Page page) {
       }
       if (!over && k >= 0) {
         i32 number = roomBase + moves.len() + 1;
+        nextLuck = luckNow();
+        nextSettled = true;
         string how = "\"hint\":\{assisted},\"input\":\"\{aimedByFinger ? "touch" : "mouse"}\",\"step\":\{turns}"
                    + ",\"level\":\{timerOn ? timerLevel : -1},\"limit\":\{timerOn && moves.len() > 0 ? whole(timerLimit) : 0},\"bank\":\{timerOn ? whole(timerBank) : 0}"
                    + ",\"lives\":\{timerOn ? lives : 0},\"ai\":\{aiLevel}" + (roomOn ? ",\"room\":\"\{room.id}\"" : "")
                    + ",\"warn\":\{warning},\"warned\":\{warnedThis},\"easy\":\{pieceEasy && !roomOn},\"retry\":\{number <= undoneTo}"
-                   + ",\"filter\":\{filtering()}";
+                   + ",\"filter\":\{filtering()},\"luck\":\{luckNumber(roomOn ? 0.0 : pieceLuck)},\"nextLuck\":\{luckNumber(nextLuck)}";
         // What is left of this piece's time goes to the next, up to one cycle.
         bankNext = timerOn ? (moves.len() == 0 || timerLeft >= timerCycle ? timerCycle : (timerLeft > 0.0 ? timerLeft : 0.0)) : 0.0;
         if (roomOn) {
@@ -4503,7 +4600,7 @@ export async i32 main(Page page) {
       redNote.attr("class", k >= 0 && k == redK ? "rednote" : "rednote hidden");
       pieceLine.attr("class", ending ? "piece warning" : "piece " + mood);
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
-      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || filter > 0 ? "on" : ""));
+      helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || filter > 0 || luck != 0.0 ? "on" : ""));
       rotateButton.attr("aria-pressed", lockedGrid == 0 ? "false" : "true");
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");
