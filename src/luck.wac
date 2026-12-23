@@ -1,0 +1,65 @@
+// Luck in a solo game: how kind its deal is, from `0 - LUCK_MOST` to `LUCK_MOST`, 0 being the even deal of `Pieces`.
+//
+// **At 0 nothing here is used.** At any other level a piece is drawn by odds that depend on the board
+// (`web/luck.wac`), so the seed alone no longer says what was dealt: a game played with luck is picked up, taken back
+// and looked over by the pieces in its record.
+
+import { Pieces } from "./game.wac";
+import { PIECE_COUNT } from "./board.wac";
+
+/** The levels offered go by halves, up to `LUCK_MOST` either way: a half is exact, as a number and in a record. */
+export static f64 LUCK_MOST = 2.0;
+export static f64 LUCK_STEP = 0.5;
+
+/** What the odds of a deal add up to, or nearly: whole numbers, so that two devices agree on it. */
+export static i32 ODDS = 65536;
+
+/** `level` if it is one offered, and otherwise none. */
+export f64 luckFrom(f64 level) {
+  f64 steps = level / LUCK_STEP;
+  return level >= 0.0 - LUCK_MOST && level <= LUCK_MOST && steps == steps.floor() ? level : 0.0;
+}
+
+/** A level above 0 in digits: `1`, `1.5`. */
+string digits(f64 level) {
+  i32 tenths = (level * 10.0).round() as~ i32;
+  return "\{tenths / 10}" + (tenths % 10 == 0 ? "" : ".\{tenths % 10}");
+}
+
+/** A level as a record has it, in JSON: `-1.5`, `0`, `2`. */
+export string luckNumber(f64 level) { return level < 0.0 ? "-" + digits(0.0 - level) : digits(level); }
+
+/** A level as it is shown: `−1.5`, `0`, `+2`. */
+export string luckText(f64 level) {
+  return level > 0.0 ? "+" + digits(level) : (level < 0.0 ? "−" + digits(0.0 - level) : "0");
+}
+
+/** The luck of a game whose levels ran from `low` to `high`, in words; "" for one that had none. */
+export string luckSaid(f64 low, f64 high) {
+  if (low == 0.0 && high == 0.0) { return ""; }
+  return low == high ? "luck \{luckText(low)}" : "luck \{luckText(low)} to \{luckText(high)}";
+}
+
+/** Shares of a deal as whole odds, a piece each: every piece can come, however unlikely. */
+export i32[] oddsOf(f64[] shares) {
+  f64 sum = 0.0;
+  for (f64 s in shares) { if (s > 0.0) { sum += s; } }
+  i32[] out = i32[].filled(shares.len(), 1);
+  for (i32 p = 0; p < shares.len() && sum > 0.0; p++) {
+    i32 o = shares[p] > 0.0 ? (shares[p] / sum * (ODDS as f64)).round() as~ i32 : 0;
+    if (o > 1) { out[p] = o; }
+  }
+  return out;
+}
+
+/** The next piece by `odds`, from one number of the sequence, as the even deal takes. */
+export i32 dealBy(Pieces pieces, i32[] odds) {
+  i32 total = 0;
+  for (i32 o in odds) { total += o; }
+  i32 left = (pieces.uniform() * (total as f64)).floor() as~ i32;
+  for (i32 p = 0; p < odds.len(); p++) {
+    if (left < odds[p]) { return p; }
+    left -= odds[p];
+  }
+  return PIECE_COUNT - 1;
+}

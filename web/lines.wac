@@ -1,6 +1,7 @@
 // The JSON lines the game's pages and its server write, read by key without parsing them whole.
 
 import { Vec } from "core";
+import { luckFrom } from "../src/luck.wac";
 import { parseNumber, splitOn } from "../src/text.wac";
 
 /** The lines of `text` that are not empty, added to `into`. */
@@ -48,3 +49,11 @@ export i32 recordedScore(string row) {
 export i32 recordedAiScore(string row) {
   return numberIn(row, row.indexOf("\"aiRaceScore\":") >= 0 ? "aiRaceScore" : "ai") as~ i32;
 }
+
+/** A move's luck, by key (`luck` for its own piece, `nextLuck` for the one after): none where it is not said. */
+export f64 luckOf(string row, string key) {
+  return row.indexOf("\"" + key + "\":") >= 0 ? luckFrom(numberIn(row, key)) : 0.0;
+}
+
+/** Whether a line of the history is a game that had luck on for any of it. */
+export bool wasLucky(string row) { return row.indexOf("\"luckLow\":") >= 0; }
