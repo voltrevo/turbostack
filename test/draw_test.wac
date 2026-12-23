@@ -1,6 +1,7 @@
 // The game, replay and room watcher all draw with the same palette.
 import { Check } from "./check.wac";
-import { badge, render, ROWS, TOP_ROW } from "../web/draw.wac";
+import { badge, nearestTo, raceAt, raceX, render, ROWS, TOP_ROW } from "../web/draw.wac";
+import { Vec } from "core";
 import { PIECE_COUNT, PIECE_T } from "../src/board.wac";
 
 export string test_rally_badges() {
@@ -32,6 +33,27 @@ export string test_rally_board_layers() {
     }
     u8[] danger = render(stack, size, PIECE_T, none, [192], none, false, true);
     t.ok(danger[centre + 8 * size] > px[centre + 8 * size], "red warning overrides the ghost");
+  }
+  return t.report();
+}
+
+export string test_timeline_scrub() {
+  Check t = Check.create();
+  Vec<f64> at = Vec.create();
+  t.ok(nearestTo(at, 5.0) == 0, "no moves");
+  for (f64 v in [100.0, 200.0, 200.0, 900.0]) { at.push(v); }
+  t.ok(nearestTo(at, 0.0) == 0, "before the first");
+  t.ok(nearestTo(at, 140.0) == 0, "nearer the first");
+  t.ok(nearestTo(at, 160.0) == 1, "nearer the second");
+  t.ok(nearestTo(at, 700.0) == 3, "nearer the last");
+  t.ok(nearestTo(at, 5000.0) == 3, "past the last");
+  // What is drawn at a move is what a press there finds.
+  for (f64 w in [300.0, 390.0, 640.0]) {
+    for (i32 k = 0; k < 160; k++) {
+      f64 back = raceAt(w, 160.0, raceX(w, 160.0, (k + 1) as f64));
+      t.ok(back > (k as f64) + 0.99 && back < (k as f64) + 1.01, "a press on move \{k + 1} at \{w}");
+    }
+    t.ok(raceAt(w, 160.0, 0.0) == 0.0 && raceAt(w, 160.0, w) == 160.0, "past the ends");
   }
   return t.report();
 }
