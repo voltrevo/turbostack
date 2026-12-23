@@ -122,6 +122,8 @@ static f64 START_J = 5.0;
 
 /** The timer's lives, and the highest of the levels the timer and a match offer (every one from 0). */
 static i32 LIVES = 3;
+/** How soon a second tap is still the first one's: too soon to confirm ending the game. */
+static f64 RED_CONFIRM_MS = 400.0;
 static i32 MAX_LEVEL = 29;
 /** Pixels per cell on a rival's board in a room. */
 static i32 TINY = 8;
@@ -558,6 +560,16 @@ void reviewButton(Element parent, string game, string label, fn<void(string)> re
   button.on("click", Listen.none(), (ElementEvent e) => { review(game); });
 }
 
+/** The name the history has for the record of room match `id`, or "" while it has none. */
+string keptMatch(string[] rows, string id) {
+  if (id.len() == 0) { return ""; }
+  for (i32 x = rows.len() - 1; x >= 1; x--) {
+    string kept = textIn(rows[x], "match");
+    if (kept.len() > id.len() && kept.slice(kept.len() - id.len(), kept.len()) == id) { return kept; }
+  }
+  return "";
+}
+
 /** A whole number too large for `i32`, a time in milliseconds, as its digits. */
 string whole64(f64 v) { return "\{v.round() as~ i64}"; }
 
@@ -673,6 +685,10 @@ static string STYLE = """
   .draghint { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
               background: rgba(20, 22, 28, .78); color: #e8ecf1; font-size: .85rem; font-weight: 600; padding: 6px 12px;
               border-radius: 999px; white-space: nowrap; }
+  .rednote { position: absolute; z-index: 3; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: 94%;
+             pointer-events: none; background: #ae2926; color: #fff; font-size: .9rem; font-weight: 700; padding: 8px 14px;
+             border-radius: 16px; text-align: center; box-shadow: 0 2px 10px rgb(0 0 0 / .4); }
+  .rednote.hidden, .boardwrap.paused .rednote, .boardwrap.ended .rednote, .race.watching .rednote { display: none; }
   .draghint::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e8ecf1;
                       margin-right: 8px; vertical-align: 1px; }
   @media (pointer: fine) { .draghint { display: none; } }
@@ -830,6 +846,8 @@ static string STYLE = """
   .roomsuggest.hidden { display: none; }
   .roomsuggest p { margin: 0 0 8px; font-size: .9rem; }
   .roomsuggest .introbuttons { flex-wrap: wrap; }
+  .endcard button.linklike { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin-bottom: 8px; padding: 10px; border-radius: 12px;
+                             border: 1px solid rgba(250, 243, 223, .45); color: #faf3df; text-align: center; text-decoration: none; font-weight: 700; }
   button.linklike { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
   .account { display: flex; flex-direction: column; gap: 8px; }
   .account.hidden, .account .buttons.hidden, .account .note.hidden { display: none; }
@@ -1080,6 +1098,8 @@ static string STYLE = """
   }
   @media (min-width: 760px) {
     .shell .tabs { align-self: center; width: 24rem; }
+    /* Room for the status and shortcut lines under the board, so Rotate and Help clear the tabs. */
+    .shell canvas.board { height: clamp(240px, min(100dvh - 366px - var(--bottom) - env(safe-area-inset-top), 160vw - 76px), 552px); }
     .playing .layout { grid-template-columns: 360px minmax(0, 24rem); gap: 20px; overflow: hidden; grid-template-rows: minmax(0,1fr); }
     .playing .panel, .playing .boardcol { max-height: 100%; overflow: auto; padding: 0 8px 10px; }
     .playing .boardcol > * { flex-shrink: 0; }
@@ -1100,6 +1120,9 @@ static string STYLE = """
     .playing.local .boardwrap { flex: 0 1 auto; min-height: 200px; height: min(160vw - 76px, 800px); margin: 9px 0; }
     .playing.local .boardwrap canvas.board { height: 100%; }
     .playing.local .boardwrap.ended { min-height: 365px; }
+  }
+  @media (min-width: 760px) and (min-height: 521px) and (max-height: 670px) {
+    .shell canvas.board { height: clamp(205px, 100dvh - 310px - var(--bottom), 370px); }
   }
   @media (orientation: landscape) and (max-height: 520px) {
     .playing.local .hud, .playing.local .match { order: 4; }
@@ -1560,6 +1583,11 @@ export async i32 main(Page page) {
   Element dragHint = boardWrap.append("div");
   dragHint.attr("class", "draghint hidden");
   dragHint.text("Drag from here to aim · tap to place");
+  // Over the board, since a room's match shows none of the lines beneath it.
+  Element redNote = boardWrap.append("div");
+  redNote.attr("class", "rednote hidden");
+  redNote.attr("role", "status");
+  redNote.text("This ends the game · tap again");
   Element timeRing = boardWrap.append("div");
   timeRing.attr("class", "timering hidden");
   Element timeBank = boardWrap.append("div");
@@ -1890,22 +1918,6 @@ export async i32 main(Page page) {
   done.attr("class", "primary");
   done.text("Done");
 
-  // Asked the first time a move would end the game, whether or not anywhere else was left: the question gives nothing
-  // away about the position, it only makes the rule plain.
-  Element redAsk = app.append("div");
-  redAsk.attr("class", "intro hidden");
-  Element redCard = redAsk.append("div");
-  redCard.attr("class", "introcard");
-  redCard.append("h2").text("This ends the game");
-  redCard.append("p").text("Nothing may rest in the red zone at the top of the board. A piece that ends up there, even in part, finishes the game on the spot.");
-  Element redButtons = redCard.append("div");
-  redButtons.attr("class", "introbuttons");
-  Element redBack = redButtons.append("button");
-  redBack.attr("class", "primary");
-  redBack.text("Choose another place");
-  Element redEnd = redButtons.append("button");
-  redEnd.text("End the game");
-
   // A room, before its match: making one or joining one, then who is in it and the invitation, until the first seat
   // starts it.
   Element roomAsk = app.append("div");
@@ -2089,6 +2101,7 @@ export async i32 main(Page page) {
   f64 goUntil = 0.0;
   // What the game-over card last showed: 0 nothing, 1 you topped out with the match still on, 2 the game over.
   i32 endShown = 0;
+  string endKeptShown = "";
   bool pauseAsked = false;
   bool paused = false;
   bool showAI = false;
@@ -2166,10 +2179,9 @@ export async i32 main(Page page) {
   bool regionsOn = false;
   string dragMode = "Acceleration";
   bool devChanged = false;
-  bool redAskOpen = false;
-  i32 redAskK = -1;
-  bool redEndAsked = false;
-  bool redBackAsked = false;
+  // The placement stopped for a first confirmation, and when.
+  i32 redK = -1;
+  f64 redAt = 0.0;
   // Sounds play once someone has touched the page (browsers allow nothing sooner), and the music starts then. Nothing
   // resumes the browser's audio but the page asking, from the gesture itself (`page.resumeAudio`): every key and
   // pointer press in the app asks, the Play button too, and so does the page being seen again after being hidden,
@@ -2586,8 +2598,6 @@ export async i32 main(Page page) {
   });
   // Before anyone has touched the page, the browser would refuse: asking is for coming back.
   page.onVisible((bool seen) => { if (seen && touched) { page.resumeAudio(); } });
-  redEnd.on("click", Listen.none(), (ElementEvent e) => { redEndAsked = true; });
-  redBack.on("click", Listen.none(), (ElementEvent e) => { redBackAsked = true; });
 
   app.focus();
   Device d = Device.cpu();
@@ -3114,6 +3124,7 @@ export async i32 main(Page page) {
       forcedPiece = -1;
       nextSettled = false;
       warnedK = -1;
+      redK = -1;
       undoneTo = 0;
       paused = false;
       aiBoard = Board.empty(130);
@@ -3275,6 +3286,7 @@ export async i32 main(Page page) {
         }
       }
       warnedK = -1;
+      redK = -1;
       // A match has no end in lines, and the judge, like the AI, is told 130 remain.
       if (aiLevel >= 0 || roomOn) { board.linesMax = board.linesCleared + 130; }
       ps = board.placements(piece);
@@ -3446,7 +3458,7 @@ export async i32 main(Page page) {
         if (soundOn) { if (count == 0) { bellSound.play(0.9); } else { countSound.play(0.8); } }
       }
     }
-    if (aiLevel >= 0 && winner == 0 && countdownMs <= 0.0 && !introOpen && !redAskOpen && !paused && page.visible()) {
+    if (aiLevel >= 0 && winner == 0 && countdownMs <= 0.0 && !introOpen && !paused && page.visible()) {
       matchMs += frameMs;
       // The AI's next piece is asked about as soon as the last is placed, so its answer is ready when the piece is due.
       if (!aiOver && !aiWaiting) {
@@ -3949,7 +3961,10 @@ export async i32 main(Page page) {
       progressCard.attr("class", "card progressplot hidden");
     }
     bool endHost = roomOn && room.you >= 0 && room.you == room.host;
-    if (endNow != endShown || endHost != endHosting) {
+    // A finished room's record can be reviewed once the server has written it and the history names it.
+    string endKept = endNow == 2 && roomOn && over ? keptMatch(historyRows, room.id) : "";
+    if (endNow != endShown || endHost != endHosting || endKept != endKeptShown) {
+      endKeptShown = endKept;
       endShown = endNow;
       endHosting = endHost;
       endCard.attr("class", endNow == 0 ? "endcard hidden" : "endcard");
@@ -3966,10 +3981,14 @@ export async i32 main(Page page) {
       } else if (roomOn) {
         title = myPlace > 0 ? "\{ordinal(myPlace)} of \{room.seats.len()}" : "The match is over";
         mood = myPlace == 1 ? "great" : "";
+        i32 zeros = 0;
         for (i32 seat in room.ranked()) {
           Rival r = room.seats.get(seat);
-          said += (said.len() > 0 ? " · " : "") + "\{ordinal(r.place)} \{seat == room.you ? "you" : nameOf(r)} \{thousands(r.shown())}";
+          // As the places were decided: a score below zero counts as zero.
+          said += (said.len() > 0 ? " · " : "") + "\{ordinal(r.place)} \{seat == room.you ? "you" : nameOf(r)} \{thousands(whole(r.counted()))}";
+          if (r.counted() == 0.0) { zeros++; }
         }
+        if (zeros > 1) { said += ". Below zero counts as 0, and ties go to whoever got there first."; }
       } else if (aiLevel >= 0 && winner == 0) {
         title = "Topped out";
         said = "The AI plays on. Race target \{thousands(whole(humanRace.counted()))}.";
@@ -3987,6 +4006,8 @@ export async i32 main(Page page) {
       endReview.text("");
       if (endNow == 2 && !roomOn && (moves.len() > 0 || aiScores.len() > 0) && canSave) {
         reviewButton(endReview, "g-\{started}-\{gameSeed}", "Review game", review);
+      } else if (endKept.len() > 0) {
+        reviewButton(endReview, "m-" + endKept, "Review match", review);
       }
       endTitle.text(title);
       endTitle.attr("class", mood);
@@ -4006,7 +4027,7 @@ export async i32 main(Page page) {
     }
 
     // The first piece of a timed game has all the time it wants: the clock starts with the second, with a full bank.
-    bool timing = timerOn && aiLevel < 0 && !roomOn && moves.len() > 0 && !paused && !over && piece >= 0 && ps.len() > 0 && !introOpen && !helpOpen && !redAskOpen && page.visible();
+    bool timing = timerOn && aiLevel < 0 && !roomOn && moves.len() > 0 && !paused && !over && piece >= 0 && ps.len() > 0 && !introOpen && !helpOpen && page.visible();
     if (timing) {
       timerLeft -= frameMs;
       if (timerLeft <= 0.0) {
@@ -4109,7 +4130,7 @@ export async i32 main(Page page) {
     while (rotateAsked > 0) {
       rotateAsked--;
       i32 current = hovered();
-      if (over || paused || current < 0 || introOpen || helpOpen || redAskOpen) { continue; }
+      if (over || paused || current < 0 || introOpen || helpOpen) { continue; }
       lockedGrid = nextGrid(ps, open, current);
       turns++;
       regionMap = i32[]();
@@ -4375,7 +4396,7 @@ export async i32 main(Page page) {
     }
     if (undoAsked) {
       undoAsked = false;
-      if (canUndo && !redAskOpen && !introOpen && !paused) {
+      if (canUndo && !introOpen && !paused) {
         Move m = moves.pop()!;
         if (pending >= moves.len()) { pending = -1; }
         overLine.text("");
@@ -4439,21 +4460,7 @@ export async i32 main(Page page) {
       }
     }
 
-    i32 forcedK = -1;
-    if (redBackAsked || redEndAsked) {
-      redAskOpen = false;
-      redAsk.attr("class", "intro hidden");
-      app.focus();
-      if (redEndAsked) {
-        redOK = true;
-        if (canSave) { await page.sys.writeFile("turbostack-redzone.txt", "asked".toBytes()); }
-        forcedK = redAskK;
-        dropAsked = true;
-      }
-      redBackAsked = false;
-      redEndAsked = false;
-    }
-    if (dropAsked && (introOpen || helpOpen || aboutOpen || redAskOpen || paused || (aiLevel >= 0 && countdownMs > 0.0))) { dropAsked = false; }
+    if (dropAsked && (introOpen || helpOpen || aboutOpen || paused || (aiLevel >= 0 && countdownMs > 0.0))) { dropAsked = false; }
     // In a room a move is made only while the referee can hear it, and knows whose it is: a socket just opened again
     // has no seat until the referee answers its hello, and a move sent before that is refused.
     if (dropAsked && roomOn && (roomSock.len() == 0 || !roomSeated || room.state != PLAYING || myPlace > 0)) { dropAsked = false; }
@@ -4463,17 +4470,34 @@ export async i32 main(Page page) {
         deleteArmed = false;
         deleteButton.text("Delete my data");
       }
-      i32 k = forcedK >= 0 ? forcedK : hovered();
+      i32 k = hovered();
+      // The first time a move would end the game it is stopped once, whether or not anywhere else was left: that gives
+      // nothing away about the position, it only makes the rule plain. The board stays in view, since a match plays on.
+      bool redConfirmed = false;
       if (!over && k >= 0 && !redOK && endsGame(cs[k])) {
-        redAskOpen = true;
-        redAskK = k;
-        redAsk.attr("class", "intro");
-        k = -1;
+        if (k == redK) {
+          // A double tap is one decision, not two.
+          if (page.now() - redAt < RED_CONFIRM_MS) { k = -1; }
+          else {
+            redConfirmed = true;
+            redOK = true;
+            if (canSave) { await page.sys.writeFile("turbostack-redzone.txt", "asked".toBytes()); }
+          }
+        } else {
+          redK = k;
+          redAt = page.now();
+          warns++;
+          canvas.attr("class", warns % 2 == 0 ? "board warn2" : "board warn1");
+          flashedAt = redAt;
+          if (soundOn) { droopSound.play(0.6); }
+          dirty = true;
+          k = -1;
+        }
       }
       // Warn on mistakes: a placement that would grade a mistake or worse is stopped once, with a red flash, and placed
       // if chosen again. The judge's three and this one are looked at now if the worker has not yet.
       bool warnedThis = false;
-      if (!over && k >= 0 && forcedK < 0 && warning) {
+      if (!over && k >= 0 && !redConfirmed && warning) {
         if (k == warnedK) {
           warnedThis = true;
         } else {
@@ -4584,6 +4608,7 @@ export async i32 main(Page page) {
       } else {
         aimLayer.attr("class", "aimlayer hidden");
       }
+      redNote.attr("class", k >= 0 && k == redK ? "rednote" : "rednote hidden");
       pieceLine.attr("class", ending ? "piece warning" : "piece " + mood);
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
       helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || filter > 0 || luck != 0.0 ? "on" : ""));
@@ -4611,13 +4636,8 @@ export async i32 main(Page page) {
       } else if (over && roomOn && myPlace > 0) {
         overLine.text("\{ordinal(myPlace)} place in the room, with \{thousands(myScore)}. ");
         // The match's record is named in the history once the server has written it.
-        for (i32 x = historyRows.len() - 1; x >= 1; x--) {
-          string kept = textIn(historyRows[x], "match");
-          if (room.id.len() > 0 && kept.len() > room.id.len() && kept.slice(kept.len() - room.id.len(), kept.len()) == room.id) {
-            reviewButton(overLine, "m-" + kept, "Look back over it", review);
-            break;
-          }
-        }
+        string kept = keptMatch(historyRows, room.id);
+        if (kept.len() > 0) { reviewButton(overLine, "m-" + kept, "Look back over it", review); }
       } else if (over) {
         bool cleared = board.linesCleared >= 130;
         overLine.text((cleared ? "Finished all 130 lines" : (outOfTime ? "Out of time" : "Topped out") + " after \{moves.len()} \{moves.len() == 1 ? "piece" : "pieces"}")
