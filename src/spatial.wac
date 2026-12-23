@@ -1,0 +1,194 @@
+// The `dual` network of `value.wac` worked out from tables, for judging and play: the same points still to come, but for
+// rounding, many times faster. It is trained there, by tensor operations, and `flatten.wac` lays its weights out for here.
+//
+// Each 4 by 3 window of the walled board goes through 16 filters; each of the 18 rows of windows then gives 24 features
+// and each of the 10 columns 16, which with the lines left go to 64 hidden units, a residual layer and two outputs, for
+// greedy play and for play with lookahead. A window is one of 4096, so its share of a row's or a column's features is
+// looked up. What a whole row or column then adds to the hidden units is kept as well: the boards one piece can make
+// mostly share theirs. A kept value depends only on the cells it is for, so the answers never depend on what was asked
+// before.
+
+import { Board } from "./board.wac";
+
+static i32 FILTERS = 16;
+static i32 ROWS = 24;
+static i32 COLS = 16;
+static i32 HIDDEN = 64;
+static i32 WINDOWS = 4096;
+/** Inputs to the hidden units from the board. What is left follows. */
+static i32 SEEN = 592;
+/** Rows, and columns, kept for each place. */
+static i32 KEPT = 512;
+/** Where each layer's weights begin in the file: the last row of each matrix holds its biases. */
+static i32 ROW_AT = 208;
+static i32 COL_AT = 4072;
+static i32 DENSE_AT = 8696;
+/** What the network is told of the lines left: the inputs of `ValueNet.extras`, and one. */
+static i32 TOLD = 4;
+static i32 MOST_LEFT = 130;
+/** Where the residual layer's weights begin, and the outputs', each output's with its bias after it. */
+static i32 RESIDUAL_AT = DENSE_AT + (SEEN + TOLD) * HIDDEN;
+static i32 OUT_AT = RESIDUAL_AT + (HIDDEN + 1) * HIDDEN;
+
+f32 act(f32 x) { return x > 0.0 ? x : x * 0.01; }
+
+/** Adds to `out` from `at` the `n` inputs `x` from `from` times their rows of `m` weights, which begin at `w0`. */
+void addProduct(f32[] x, i32 from, i32 n, f32[] w, i32 w0, i32 m, f32[] out, i32 at) {
+  for (i32 i = 0; i < n; i++) {
+    f32 a = x[from + i];
+    i32 row = w0 + i * m;
+    for (i32 j = 0; j < m; j++) { out[at + j] += a * w[row + j]; }
+  }
+}
+
+/** Where in `KEPT` places a key belongs. */
+i32 placeOf(i64 key) { return ((key * 0x1E3779B97F4A7C15) >>> 40) as~ i32 & (KEPT - 1); }
+
+/** A file of little-endian 32-bit floats. */
+f32[] floats(u8[] bytes) {
+  f32[] w = f32[].filled(bytes.len() / 4, 0.0);
+  for (i32 i = 0; i < w.len(); i++) {
+    i32 bits = 0;
+    for (i32 j = 0; j < 4; j++) { bits = bits | ((bytes[i * 4 + j] as i32) << (8 * j)); }
+    w[i] = f32.fromBits(bits as@ u32);
+  }
+  return w;
+}
+
+export struct SpatialNet {
+  f32[] weights;
+  /** By column of windows and window, its share of a row's features; and by row and window, of a column's. */
+  f32[] rowShare;
+  f32[] colShare;
+  /** What each row and column kept adds to the hidden units, and the cells it is for: 0 for none yet. */
+  i64[] rowKeys;
+  f32[] rowSums;
+  i64[] colKeys;
+  f32[] colSums;
+  /** The hidden units' biases and clock, for each number of lines left from 0. */
+  f32[] clocks;
+
+  /** From its weights as `flatten.wac` lays them out. */
+  SpatialNet from(u8[] bytes) {
+    f32[] w = floats(bytes);
+    f32[] filtered = f32[].filled(WINDOWS * FILTERS, 0.0);
+    for (i32 p = 0; p < WINDOWS; p++) {
+      for (i32 k = 0; k < FILTERS; k++) {
+        f32 a = w[12 * FILTERS + k];
+        for (i32 i = 0; i < 12; i++) { if ((p & (1 << i)) != 0) { a += w[i * FILTERS + k]; } }
+        filtered[p * FILTERS + k] = act(a);
+      }
+    }
+    f32[] rows = f32[].filled(10 * WINDOWS * ROWS, 0.0);
+    for (i32 x = 0; x < 10; x++) {
+      for (i32 p = 0; p < WINDOWS; p++) {
+        addProduct(filtered, p * FILTERS, FILTERS, w, ROW_AT + x * FILTERS * ROWS, ROWS, rows, (x * WINDOWS + p) * ROWS);
+      }
+    }
+    f32[] cols = f32[].filled(18 * WINDOWS * COLS, 0.0);
+    for (i32 y = 0; y < 18; y++) {
+      for (i32 p = 0; p < WINDOWS; p++) {
+        addProduct(filtered, p * FILTERS, FILTERS, w, COL_AT + y * FILTERS * COLS, COLS, cols, (y * WINDOWS + p) * COLS);
+      }
+    }
+    f32[] clocks = f32[].filled((MOST_LEFT + 1) * HIDDEN, 0.0);
+    for (i32 n = 0; n <= MOST_LEFT; n++) {
+      f32[] told = [(n as~ f32) / 130.0, ((n < 10 ? n : 10) as~ f32) / 10.0, n <= 4 ? 1.0 : 0.0, 1.0];
+      addProduct(told, 0, TOLD, w, DENSE_AT + SEEN * HIDDEN, HIDDEN, clocks, n * HIDDEN);
+    }
+    return SpatialNet(w, rows, cols, i64[].filled(18 * KEPT, 0), f32[].filled(18 * KEPT * HIDDEN, 0.0),
+                      i64[].filled(10 * KEPT, 0), f32[].filled(10 * KEPT * HIDDEN, 0.0), clocks);
+  }
+
+  /** The points still to come on `b`, by output `head`. */
+  f64 value(this, Board b, i32 head) {
+    if (b.finished) { return 0.0; }
+    i32 left = b.linesRemaining();
+    f32[] w = this.weights;
+    // Each row with its walls, and the floor.
+    i32[] line = i32[].filled(21, 4095);
+    for (i32 y = 0; y < 20; y++) { line[y] = 2049 | (b.rows[y] << 1); }
+    f32[] h = f32[].filled(HIDDEN, 0.0);
+    h.copyFrom(this.clocks, (left < MOST_LEFT ? left : MOST_LEFT) * HIDDEN, 0, HIDDEN);
+    f32[] sums = this.rowSums;
+    for (i32 y = 0; y < 18; y++) {
+      i32 at = this.rowAt(line, y);
+      for (i32 j = 0; j < HIDDEN; j++) { h[j] += sums[at + j]; }
+    }
+    sums = this.colSums;
+    for (i32 x = 0; x < 10; x++) {
+      i32 at = this.colAt(b, line, x);
+      for (i32 j = 0; j < HIDDEN; j++) { h[j] += sums[at + j]; }
+    }
+    f32[] more = f32[].filled(HIDDEN, 0.0);
+    more.copyFrom(w, RESIDUAL_AT + HIDDEN * HIDDEN, 0, HIDDEN);
+    for (i32 j = 0; j < HIDDEN; j++) { h[j] = act(h[j]); }
+    addProduct(h, 0, HIDDEN, w, RESIDUAL_AT, HIDDEN, more, 0);
+    i32 out = OUT_AT + head * (HIDDEN + 1);
+    f32 v = w[out + HIDDEN];
+    for (i32 j = 0; j < HIDDEN; j++) { v += (h[j] + act(more[j])) * w[out + j]; }
+    return (v as f64) * 1000.0;
+  }
+
+  /** Each board's score so far and the points still to come, for greedy play. */
+  f32[] finalScores(this, Board[] boards) { return this.scores(boards, 0); }
+
+  /** The same for boards a piece deeper, as `lookahead` wants. */
+  f32[] deeperScores(this, Board[] boards) { return this.scores(boards, 1); }
+
+  f32[] scores(this, Board[] boards, i32 head) {
+    f32[] v = f32[].filled(boards.len(), 0.0);
+    for (i32 k = 0; k < v.len(); k++) {
+      v[k] = ((boards[k].score as f64) + this.value(boards[k], head)) as~ f32;
+    }
+    return v;
+  }
+
+  /** Where in `rowSums` what row `y` of windows adds is, worked out if it is not kept. */
+  i32 rowAt(this, i32[] line, i32 y) {
+    i64 key = ((line[y] as i64) << 36) | ((line[y + 1] as i64) << 24) | ((line[y + 2] as i64) << 12) | (line[y + 3] as i64);
+    i32 place = y * KEPT + placeOf(key);
+    i32 at = place * HIDDEN;
+    if (this.rowKeys[place] == key) { return at; }
+    f32[] z = f32[].filled(ROWS, 0.0);
+    z.copyFrom(this.weights, ROW_AT + 10 * FILTERS * ROWS, 0, ROWS);
+    f32[] share = this.rowShare;
+    for (i32 x = 0; x < 10; x++) {
+      i32 s = (x * WINDOWS + windowAt(line, y, x)) * ROWS;
+      for (i32 j = 0; j < ROWS; j++) { z[j] += share[s + j]; }
+    }
+    for (i32 j = 0; j < ROWS; j++) { z[j] = act(z[j]); }
+    this.keep(z, ROWS, DENSE_AT + y * ROWS * HIDDEN, this.rowSums, at);
+    this.rowKeys[place] = key;
+    return at;
+  }
+
+  /** And in `colSums` what column `x` of windows adds. They count from the right: it covers columns 8 - x to 10 - x. */
+  i32 colAt(this, Board b, i32[] line, i32 x) {
+    i64 wall = 0xfffff;
+    i64 key = ((1 as i64) << 60) | ((x < 9 ? b.cols[8 - x] as i64 : wall) << 40) | ((b.cols[9 - x] as i64) << 20) | (x > 0 ? b.cols[10 - x] as i64 : wall);
+    i32 place = x * KEPT + placeOf(key);
+    i32 at = place * HIDDEN;
+    if (this.colKeys[place] == key) { return at; }
+    f32[] z = f32[].filled(COLS, 0.0);
+    z.copyFrom(this.weights, COL_AT + 18 * FILTERS * COLS, 0, COLS);
+    f32[] share = this.colShare;
+    for (i32 y = 0; y < 18; y++) {
+      i32 s = (y * WINDOWS + windowAt(line, y, x)) * COLS;
+      for (i32 j = 0; j < COLS; j++) { z[j] += share[s + j]; }
+    }
+    for (i32 j = 0; j < COLS; j++) { z[j] = act(z[j]); }
+    this.keep(z, COLS, DENSE_AT + (18 * ROWS + x * COLS) * HIDDEN, this.colSums, at);
+    this.colKeys[place] = key;
+    return at;
+  }
+
+  void keep(this, f32[] z, i32 n, i32 w0, f32[] sums, i32 at) {
+    for (i32 j = 0; j < HIDDEN; j++) { sums[at + j] = 0.0; }
+    addProduct(z, 0, n, this.weights, w0, HIDDEN, sums, at);
+  }
+}
+
+i32 windowAt(i32[] line, i32 y, i32 x) {
+  return ((line[y] >> x) & 7) | (((line[y + 1] >> x) & 7) << 3) | (((line[y + 2] >> x) & 7) << 6) | (((line[y + 3] >> x) & 7) << 9);
+}
