@@ -105,8 +105,7 @@ import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, loo
 import { recordedAiScore, recordedScore, ago, luckOf, numberIn, pushLines, textIn, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
-import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckNumber, luckSaid, luckText } from "../src/luck.wac";
-import { luckOdds } from "./luck.wac";
+import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckNumber, luckSaid, luckOdds, luckText } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
@@ -3277,7 +3276,7 @@ export async i32 main(Page page) {
       } else {
         pieceLuck = nextSettled && aiLevel < 0 ? nextLuck : luckNow();
         nextSettled = false;
-        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(d, net, board, pieceLuck)) : pieces.next();
+        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => room.zen.forecasts(after))) : pieces.next();
         // Easier pieces: two dealt, and the one the model likes better for this board kept.
         pieceEasy = easyOn && aiLevel < 0 && pieceLuck == 0.0;
         if (pieceEasy) {

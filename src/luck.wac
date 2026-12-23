@@ -1,15 +1,26 @@
 // Luck in a solo game: how kind its deal is, from `0 - LUCK_MOST` to `LUCK_MOST`, 0 being the even deal of `Pieces`.
 //
-// **At 0 nothing here is used.** At any other level a piece is drawn by odds that depend on the board
-// (`web/luck.wac`), so the seed alone no longer says what was dealt: a game played with luck is picked up, taken back
-// and looked over by the pieces in its record.
+// **At 0 nothing here is used.** At any other level a piece is drawn by odds that depend on the board, so the seed
+// alone no longer says what was dealt: a game played with luck is picked up, taken back and looked over by the pieces
+// in its record.
+//
+// **The odds** go by what each piece could make of the board: the best, over its landings, of the points it scores and
+// those a judge forecasts from the board it leaves. A piece's odds are in proportion to e to the power of that, in
+// units of `LUCK_POINTS`, times the level's pull.
 
+import { math } from "core";
 import { Pieces } from "./game.wac";
-import { PIECE_COUNT } from "./board.wac";
+import { Board, PIECE_COUNT } from "./board.wac";
 
 /** The levels offered go by halves, up to `LUCK_MOST` either way: a half is exact, as a number and in a record. */
 export static f64 LUCK_MOST = 2.0;
 export static f64 LUCK_STEP = 0.5;
+
+static f64 LUCK_POINTS = 3700.0;
+
+// PLACEHOLDER, NOT FOR RELEASE: made-up pulls until the fitted table is here.
+/** How hard each level pulls, from the lowest offered to the highest. */
+static f64[] PULLS = [-8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0];
 
 /** What the odds of a deal add up to, or nearly: whole numbers, so that two devices agree on it. */
 export static i32 ODDS = 65536;
@@ -50,6 +61,34 @@ export i32[] oddsOf(f64[] shares) {
     if (o > 1) { out[p] = o; }
   }
   return out;
+}
+
+/**
+ * What each piece could make of `b`, by `future`, the points to come from each of a list of boards. A landing that
+ * tops out has only the points it scores, and a piece with nowhere to go has none.
+ */
+export f64[] pieceWorths(Board b, fn<f64[](Board[])> future) {
+  f64[] out = f64[].filled(PIECE_COUNT, 0.0);
+  for (i32 p = 0; p < PIECE_COUNT; p++) {
+    Board[] after = b.choices(p);
+    f64[] ahead = future(after);
+    for (i32 k = 0; k < after.len(); k++) {
+      f64 worth = ((after[k].score - b.score) as f64) + ahead[k];
+      if (k == 0 || worth > out[p]) { out[p] = worth; }
+    }
+  }
+  return out;
+}
+
+/** The odds of the seven pieces on `b` at `level`, going by `future`. */
+export i32[] luckOdds(Board b, f64 level, fn<f64[](Board[])> future) {
+  f64 pull = PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
+  f64[] shares = pieceWorths(b, future);
+  // From the likeliest piece, whose power is then 0, so none is too large to raise e to.
+  f64 top = pull * shares[0];
+  for (f64 w in shares) { if (pull * w > top) { top = pull * w; } }
+  for (i32 p = 0; p < PIECE_COUNT; p++) { shares[p] = math.exp((pull * shares[p] - top) / LUCK_POINTS); }
+  return oddsOf(shares);
 }
 
 /** The next piece by `odds`, from one number of the sequence, as the even deal takes. */

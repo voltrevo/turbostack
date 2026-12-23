@@ -1,7 +1,8 @@
 import { Check } from "./check.wac";
-import { PIECE_COUNT } from "../src/board.wac";
+import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
-import { LUCK_MOST, LUCK_STEP, ODDS, dealBy, luckFrom, luckNumber, luckSaid, luckText, oddsOf } from "../src/luck.wac";
+import { LUCK_MOST, LUCK_STEP, ODDS, dealBy, luckFrom, luckNumber, luckOdds, luckSaid, luckText, oddsOf, pieceWorths } from "../src/luck.wac";
+import { Zen } from "../src/zen.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
 export string test_even_deal() {
@@ -56,5 +57,35 @@ export string test_said() {
   t.ok(luckOf("{\"move\":1}", "luck") == 0.0 && luckOf("{\"luck\":9}", "luck") == 0.0, "none said");
   t.ok(luckOf("{\"luck\":-2,\"nextLuck\":0.5}", "nextLuck") == 0.5, "the next one's");
   t.ok(wasLucky("{\"score\":1,\"luckLow\":0,\"luckHigh\":2}") && !wasLucky("{\"score\":1}"), "a game's");
+  return t.report();
+}
+
+export string test_board_odds() {
+  Check t = Check.create();
+  Zen z = Zen.create();
+  fn<f64[](Board[])> future = (Board[] after) => z.forecasts(after);
+  // Four rows with a well on the right: only the I clears them.
+  Board well = Board.empty(130);
+  for (i32 i = 16; i < 20; i++) { for (i32 j = 0; j < 9; j++) { well.flip(i, j); } }
+  f64[] worth = pieceWorths(well, future);
+  for (i32 p = 1; p < PIECE_COUNT; p++) { t.ok(worth[0] > worth[p], "the I is worth the most"); }
+  i32 before = 0;
+  for (f64 l = 0.0 - LUCK_MOST; l <= LUCK_MOST; l += LUCK_STEP) {
+    i32[] odds = luckOdds(well, l, future);
+    t.ok(odds[0] > before, "more luck, more likely: \{odds[0]} at " + luckNumber(l));
+    before = odds[0];
+    for (i32 o in odds) { t.ok(o >= 1, "every piece can come"); }
+  }
+  // The last lines of a game are cleared by a landing that is worth what it would be with more to go.
+  Board last = well.clone();
+  last.linesCleared = 126;
+  f64[] ending = pieceWorths(last, future);
+  for (i32 p = 0; p < PIECE_COUNT; p++) { t.ok(ending[p] == worth[p], "lines left make no odds"); }
+  // Every landing over the top: no piece has more to offer than another.
+  Board full = Board.empty(130);
+  for (i32 i = 5; i < 20; i++) { for (i32 j = 0; j < 10; j++) { if ((i + j) % 2 == 0) { full.flip(i, j); } } }
+  f64[] none = pieceWorths(full, future);
+  for (f64 w in none) { t.ok(w == 0.0, "nothing to come: \{w}"); }
+  for (i32 o in luckOdds(full, LUCK_MOST, future)) { t.ok(o == ODDS / 7 || o == ODDS / 7 + 1, "even odds: \{o}"); }
   return t.report();
 }
