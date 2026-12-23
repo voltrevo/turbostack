@@ -6,7 +6,8 @@
 //
 // **The odds** go by what each piece could make of the board: the best, over its landings, of the points it scores and
 // those a judge forecasts from the board it leaves. A piece's odds are in proportion to e to the power of that, in
-// units of `LUCK_POINTS`, times the level's pull.
+// units of `LUCK_POINTS`, times the level's pull. The units and the pulls were fitted to games judged by Zen
+// (`src/zen.wac`): another judge would need its own.
 
 import { math } from "core";
 import { Pieces } from "./game.wac";
@@ -18,9 +19,8 @@ export static f64 LUCK_STEP = 0.5;
 
 static f64 LUCK_POINTS = 3700.0;
 
-// PLACEHOLDER, NOT FOR RELEASE: made-up pulls until the fitted table is here.
 /** How hard each level pulls, from the lowest offered to the highest. */
-static f64[] PULLS = [-8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0];
+static f64[] PULLS = [-2.3, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.65, 2.4];
 
 /** What the odds of a deal add up to, or nearly: whole numbers, so that two devices agree on it. */
 export static i32 ODDS = 65536;
@@ -80,16 +80,24 @@ export f64[] pieceWorths(Board b, fn<f64[](Board[])> future) {
   return out;
 }
 
-/** The odds of the seven pieces on `b` at `level`, going by `future`. */
-export i32[] luckOdds(Board b, f64 level, fn<f64[](Board[])> future) {
+/** Each piece's share of the deal on `b` at `level`, going by `future`: together they are 1. */
+export f64[] luckShares(Board b, f64 level, fn<f64[](Board[])> future) {
   f64 pull = PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
   f64[] shares = pieceWorths(b, future);
   // From the likeliest piece, whose power is then 0, so none is too large to raise e to.
   f64 top = pull * shares[0];
   for (f64 w in shares) { if (pull * w > top) { top = pull * w; } }
-  for (i32 p = 0; p < PIECE_COUNT; p++) { shares[p] = math.exp((pull * shares[p] - top) / LUCK_POINTS); }
-  return oddsOf(shares);
+  f64 sum = 0.0;
+  for (i32 p = 0; p < PIECE_COUNT; p++) {
+    shares[p] = math.exp((pull * shares[p] - top) / LUCK_POINTS);
+    sum += shares[p];
+  }
+  for (i32 p = 0; p < PIECE_COUNT; p++) { shares[p] /= sum; }
+  return shares;
 }
+
+/** The same as whole odds, for `dealBy`. */
+export i32[] luckOdds(Board b, f64 level, fn<f64[](Board[])> future) { return oddsOf(luckShares(b, level, future)); }
 
 /** The next piece by `odds`, from one number of the sequence, as the even deal takes. */
 export i32 dealBy(Pieces pieces, i32[] odds) {
