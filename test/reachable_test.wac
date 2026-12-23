@@ -1,6 +1,6 @@
 import { Check } from "./check.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
-import { FILTER_POINTS, REACH_LEAST, reachable } from "../web/reach.wac";
+import { keptOf, reachable } from "../web/reach.wac";
 
 i32 count(bool[] open) {
   i32 n = 0;
@@ -10,37 +10,37 @@ i32 count(bool[] open) {
 
 export string test_filter() {
   Check t = Check.create();
-  // Placements 100 points apart, the best last.
-  f32[] q = f32[].filled(40, 0.0 as~ f32);
-  for (i32 k = 0; k < 40; k++) { q[k] = (100.0 * (k as f64)) as~ f32; }
-  t.ok(count(reachable(q, 0)) == 40, "no filter");
-  i32 before = 40;
-  for (i32 percent = FILTER_STEP; percent <= FILTER_MOST; percent += FILTER_STEP) {
-    bool[] open = reachable(q, percent);
-    t.ok(open[39] && open[38], "\{percent}% keeps the best two");
-    t.ok(count(open) < before, "\{percent}% drops more than the one before");
-    before = count(open);
+  // Every count of placements a piece can have, their values shuffled and some of them equal.
+  for (i32 n = 0; n <= 60; n++) {
+    f32[] q = f32[].filled(n, 0.0 as~ f32);
+    for (i32 k = 0; k < n; k++) { q[k] = ((k * 37 % 61 / 2) as f64) as~ f32; }
+    for (i32 percent = 0; percent <= FILTER_MOST; percent += FILTER_STEP) {
+      bool[] open = reachable(q, percent);
+      t.ok(open.len() == n && count(open) == keptOf(n, percent), "\{percent}% of \{n}");
+      f32 worstKept = 1000.0 as~ f32;
+      f32 bestDropped = -1.0 as~ f32;
+      for (i32 k = 0; k < n; k++) {
+        if (open[k] && q[k] < worstKept) { worstKept = q[k]; }
+        if (!open[k] && q[k] > bestDropped) { bestDropped = q[k]; }
+      }
+      t.ok(bestDropped <= worstKept, "\{percent}% of \{n} drops the worst");
+    }
   }
-  t.ok(count(reachable(q, 80)) == (FILTER_POINTS[7] + 99) / 100, "those within the points stay");
   return t.report();
 }
 
-export string test_by_position() {
+export string test_share() {
   Check t = Check.create();
-  // The same filter leaves a sharp position the least and an even one everything.
-  f32[] sharp = f32[].filled(30, 0.0 as~ f32);
-  sharp[7] = 9000.0 as~ f32;
-  bool[] open = reachable(sharp, 50);
-  t.ok(open[7] && count(open) == REACH_LEAST, "still a choice");
-  t.ok(count(reachable(f32[].filled(30, 100.0 as~ f32), 90)) == 30, "all as good");
-  t.ok(count(reachable([5.0 as~ f32], 90)) == 1, "only one");
-  t.ok(reachable(f32[](), 90).len() == 0, "none at all");
+  t.ok(keptOf(34, 0) == 34, "no filter");
+  t.ok(keptOf(34, 50) == 17 && keptOf(17, 80) == 3 && keptOf(9, 90) == 1, "the share, to the nearest");
+  t.ok(keptOf(17, 50) == 8 && keptOf(9, 50) == 4, "a half goes");
+  t.ok(keptOf(1, 90) == 1 && keptOf(3, 90) == 1, "never the best");
+  t.ok(keptOf(0, 90) == 0, "none at all");
   return t.report();
 }
 
 export string test_offered() {
   Check t = Check.create();
-  t.ok(FILTER_POINTS.len() * FILTER_STEP == FILTER_MOST, "points for every filter");
   t.ok(filterFrom(80) == 80 && filterFrom(10) == 10, "those offered");
   t.ok(filterFrom(100) == 0 && filterFrom(5) == 0 && filterFrom(-10) == 0 && filterFrom(0) == 0, "anything else is none");
   return t.report();

@@ -1,27 +1,21 @@
 // Which of a piece's placements the aim can reach: all of them, or those left by a filter that drops the worst. A help
 // for free play and the timer, and a room's host can set one for everyone in it; every placement is still valued, graded and logged as before.
 
-import { FILTER_STEP } from "../src/filter.wac";
 import { topOf } from "./judge.wac";
 
-/** However strong the filter, there is still a choice to make. */
-export static i32 REACH_LEAST = 2;
-
 /**
- * For each filter, 10% first, how many points short of the best a placement may be and stay. One number for every
- * position, not a share of each: a position with many good placements keeps many, a sharp one few. The percentage is
- * what goes in the long run, `REACH_LEAST` allowed for, over 48 games by the judge's network weakened to lose about 28
- * points a move (`tools/reachfit.wac`, temperature 75, seeds 1001 to 1048). Calibrate again if the network changes.
+ * How many of `n` placements a filter of `percent` leaves: that share of them goes, to the nearest whole placement (a
+ * half goes too), but never the best.
  */
-export static i32[] FILTER_POINTS = [2239, 1524, 1231, 1025, 854, 697, 538, 356, 96];
+export i32 keptOf(i32 n, i32 percent) {
+  i32 kept = n - (n * percent + 50) / 100;
+  return kept < 1 && n > 0 ? 1 : kept;
+}
 
 /** For each placement, by its greedy value in `q`, whether the aim can reach it through a filter of `percent`. */
 export bool[] reachable(f32[] q, i32 percent) {
-  if (percent == 0) { return bool[].filled(q.len(), true); }
-  bool[] open = bool[].filled(q.len(), false);
-  i32[] top = topOf(q, REACH_LEAST);
-  f64 points = FILTER_POINTS[percent / FILTER_STEP - 1] as f64;
-  for (i32 k = 0; k < q.len(); k++) { open[k] = ((q[top[0]] - q[k]) as f64) < points; }
-  for (i32 k in top) { open[k] = true; }
+  bool[] open = bool[].filled(q.len(), percent == 0);
+  if (percent == 0) { return open; }
+  for (i32 k in topOf(q, keptOf(q.len(), percent))) { open[k] = true; }
   return open;
 }
