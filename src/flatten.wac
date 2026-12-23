@@ -1,0 +1,37 @@
+// A `dual` network's weights laid out as `SpatialNet.from` reads them (`src/spatial.wac`): plain 32-bit floats, columns
+// counted from the right, the hidden units' biases as one more input, and each output with its bias after it.
+
+import { Vec } from "core";
+import { ValueConfig, ValueNet } from "./value.wac";
+
+export u8[] flattened(ValueNet net) {
+  ValueConfig c = net.config;
+  f32[][] p = f32[][].filled(12, f32[]());
+  for (i32 k = 0; k < 12; k++) { p[k] = net.params[k].valuesNow(); }
+  Vec<f32> out = Vec.create();
+  for (i32 i = 0; i < 4; i++) { for (i32 j = 2; j >= 0; j--) { part(out, p[0], (i * 3 + j) * c.conv, c.conv); } }
+  part(out, p[1], 0, c.conv);
+  for (i32 x = 9; x >= 0; x--) { part(out, p[2], x * c.conv * c.rows, c.conv * c.rows); }
+  part(out, p[3], 0, c.rows);
+  part(out, p[4], 0, p[4].len());
+  part(out, p[5], 0, c.cols);
+  i32 rows = 18 * c.rows * c.hidden;
+  part(out, p[6], 0, rows);
+  for (i32 x = 9; x >= 0; x--) { part(out, p[6], rows + x * c.cols * c.hidden, c.cols * c.hidden); }
+  part(out, p[6], rows + 10 * c.cols * c.hidden, 3 * c.hidden);
+  part(out, p[7], 0, c.hidden);
+  part(out, p[8], 0, p[8].len());
+  part(out, p[9], 0, c.hidden);
+  for (i32 h = 0; h < c.heads; h++) {
+    for (i32 k = 0; k < c.hidden; k++) { out.push(p[10][k * c.heads + h]); }
+    out.push(p[11][h]);
+  }
+  u8[] bytes = u8[].filled(out.len() * 4, 0 as u8);
+  for (i32 i = 0; i < out.len(); i++) {
+    u32 bits = f32.toBits(out.get(i));
+    for (i32 j = 0; j < 4; j++) { bytes[i * 4 + j] = ((bits >> (8 * j)) & 255) as~ u8; }
+  }
+  return bytes;
+}
+
+void part(Vec<f32> out, f32[] from, i32 at, i32 n) { for (i32 k = 0; k < n; k++) { out.push(from[at + k]); } }

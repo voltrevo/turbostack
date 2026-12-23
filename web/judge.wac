@@ -1,11 +1,9 @@
 // What the game's judge goes by, shared by the page you play on (`web/game.wac`) and the one a finished game is
 // looked back over on (`web/review.wac`): the grades, and the look a piece ahead.
 
-import { Device } from "tensor";
 import { Board, Placement } from "../src/board.wac";
 import { lookahead } from "../src/lookahead.wac";
-import { finalScoresOf } from "../src/selfplay.wac";
-import { ValueNet } from "../src/value.wac";
+import { SpatialNet } from "../src/spatial.wac";
 
 /** A move's grade by the expected points it cost: the bounds are first guesses, to be set from measured play. */
 export static f64[] GRADE_BOUNDS = [15.0, 100.0, 300.0, 800.0];
@@ -63,8 +61,8 @@ export i32 bestIncluding(f32[] q, f32[] la, i32 candidate, f32 value) {
 }
 
 /** The judge's look a piece ahead from the board `c` a placement leaves: the mean, over the seven next pieces, of the best. */
-export f32 lookValue(Device d, ValueNet net, Board c) {
-  return lookahead([c], [0.0 as~ f32], 1, (Board[] bs) => finalScoresOf(d, net, bs, 1))[0];
+export f32 lookValue(SpatialNet net, Board c) {
+  return lookahead([c], [0.0 as~ f32], 1, (Board[] bs) => net.deeperScores(bs))[0];
 }
 
 
@@ -72,12 +70,12 @@ export f32 lookValue(Device d, ValueNet net, Board c) {
  * How good `piece` is for the board `b`: the greedy value of its best placement, or `NONE` where it has none. Easier
  * pieces deal two and keep the one this likes better.
  */
-export f32 pieceValue(Device d, ValueNet net, Board b, i32 piece) {
+export f32 pieceValue(SpatialNet net, Board b, i32 piece) {
   Placement[] ps = b.placements(piece);
   if (ps.len() == 0) { return NONE; }
   Board[] cs = Board[].filled(ps.len(), b);
   for (i32 k = 0; k < ps.len(); k++) { cs[k] = b.after(ps[k]); }
-  f32[] q = finalScoresOf(d, net, cs, 0);
+  f32[] q = net.finalScores(cs);
   f32 best = NONE;
   for (i32 k = 0; k < q.len(); k++) { if (q[k] > best) { best = q[k]; } }
   return best;

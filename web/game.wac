@@ -84,21 +84,18 @@
 // along, merged in by the server, so nothing either kept is lost. Signing out leaves the account as it was, for the key or
 // a link code to come back to; Delete my data deletes it, here and on the server.
 
-import { unbase64 } from "../src/base64.wac";
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site, Sound, Voice, when } from "web";
 import { Read, Result, Ticket, Vec } from "core";
 import { Authority, HostFault, Input, Launch, Output, Sys } from "std";
-import { Device, loadWeights } from "tensor";
 import { Board, Placement, pieceName, MIN_TOP } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
 import { lookahead } from "../src/lookahead.wac";
-import { dualLook, finalScoresOf } from "../src/selfplay.wac";
-import { ValueConfig, ValueNet } from "../src/value.wac";
+import { SpatialNet } from "../src/spatial.wac";
 import { parseInt, parseNumber, splitOn } from "../src/text.wac";
 import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
-import { dualWeights } from "./dualweights.wac";
+import { judgeNet } from "./judgenet.wac";
 import { RaceSide } from "./airace.wac";
 import { ZEN_NOTE } from "../src/zen.wac";
 import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
@@ -1255,16 +1252,16 @@ string medalName(i32 place) {
 
 /**
  * The match AI's move: of `piece`'s placements on `b`, the one the judge would choose — ranked by head 0, the three
- * best looked at a piece deeper by head 1 (`dualLook`), as the judge and `tools/cycle.wac` play. The board is told 130
+ * best looked at a piece deeper (`lookahead`), as the judge and `tools/cycle.wac` play. The board is told 130
  * lines remain, whatever it has cleared: the model plays differently near the end of its 130-line game, and a match
  * has no end in lines.
  */
-i32 aiChoice(Device d, ValueNet net, Board b, i32 piece) {
+i32 aiChoice(SpatialNet net, Board b, i32 piece) {
   b.linesMax = b.linesCleared + 130;
   Placement[] aps = b.placements(piece);
   Board[] cs = Board[].filled(aps.len(), b);
   for (i32 k = 0; k < aps.len(); k++) { cs[k] = b.after(aps[k]); }
-  f32[] v = dualLook(d, net, cs, 3);
+  f32[] v = lookahead(cs, net.finalScores(cs), 3, (Board[] bs) => net.deeperScores(bs));
   i32 best = 0;
   for (i32 k = 1; k < v.len(); k++) { if (v[k] > v[best]) { best = k; } }
   return best;
@@ -1274,8 +1271,8 @@ i32 aiChoice(Device d, ValueNet net, Board b, i32 piece) {
 static f32 ASKED = -2.0e30;
 
 /**
- * **The model's look ahead, in workers of their own** (the page is built `--spawn modelWorker`): it costs about 47 ms a
- * placement on one core, against 2 for a greedy value, so the page starts two copies of itself to do it, one for the
+ * **The model's look ahead, in workers of their own** (the page is built `--spawn modelWorker`): a placement takes
+ * a few milliseconds on one core and a move wants three or four, so the page starts two copies of itself to do it, one for the
  * judge and one for a match's AI, and never waits for either. Each line read is a question, each line written its
  * answer, both led by the question's id:
  *
@@ -1285,9 +1282,7 @@ static f32 ASKED = -2.0e30;
  *   placements of the piece, which the page lists in the same order.
  */
 export async i32 modelWorker(Sys sys) {
-  Device d = Device.cpu();
-  ValueNet net = ValueNet.create(d, ValueConfig.dual());
-  if (loadWeights(net.params, unbase64(dualWeights())).isErr()) { return 1; }
+  SpatialNet net = judgeNet();
   Input asked = sys.stdin();
   Output answers = sys.stdout();
   string heard = "";
@@ -1309,9 +1304,9 @@ export async i32 modelWorker(Sys sys) {
         c.linesCleared = parseInt(parts[3]);
         c.score = parseInt(parts[5]);
         c.finished = parts[2] == "1";
-        await answers.write("\{parts[1]} \{lookValue(d, net, c) as f64}\n".toBytes());
+        await answers.write("\{parts[1]} \{lookValue(net, c) as f64}\n".toBytes());
       } else if (parts.len() == 4 && parts[0] == "A") {
-        i32 choice = aiChoice(d, net, Board.fromCompact(parts[3], 130), parseInt(parts[2]));
+        i32 choice = aiChoice(net, Board.fromCompact(parts[3], 130), parseInt(parts[2]));
         await answers.write("\{parts[1]} \{choice}\n".toBytes());
       }
     }
@@ -1378,9 +1373,9 @@ struct Looks {
  * Asks for the judge's look ahead from `c`, to be kept in `into[at]`: of the worker if there is one, which answers in
  * its own time (`ASKED` until then), or here and now if not.
  */
-async void askLook(Helper? h, Looks looks, Board c, f32[] into, i32 at, Device d, ValueNet net) {
+async void askLook(Helper? h, Looks looks, Board c, f32[] into, i32 at, SpatialNet net) {
   if (h is null || !h!.alive) {
-    into[at] = lookValue(d, net, c);
+    into[at] = lookValue(net, c);
     return;
   }
   into[at] = ASKED;
@@ -2541,12 +2536,7 @@ export async i32 main(Page page) {
   page.onVisible((bool seen) => { if (seen && touched) { page.resumeAudio(); } });
 
   app.focus();
-  Device d = Device.cpu();
-  ValueNet net = ValueNet.create(d, ValueConfig.dual());
-  if (loadWeights(net.params, unbase64(dualWeights())).isErr()) {
-    detail1.text("The model's weights did not load, so there is nothing to judge with.");
-    return 1;
-  }
+  SpatialNet net = judgeNet();
   // The judge's worker, for its look ahead, and its questions not yet answered.
   Helper? judgeHelper = await startHelper(page.sys);
   Looks looks = Looks(Vec.create(), Vec.create(), Vec.create(), Vec.create(), 0);
@@ -3196,7 +3186,7 @@ export async i32 main(Page page) {
         pieceEasy = easyOn && aiLevel < 0;
         if (pieceEasy) {
           i32 other = pieces.next();
-          if (pieceValue(d, net, board, other) > pieceValue(d, net, board, piece)) { piece = other; }
+          if (pieceValue(net, board, other) > pieceValue(net, board, piece)) { piece = other; }
         }
       }
       warnedK = -1;
@@ -3210,7 +3200,7 @@ export async i32 main(Page page) {
       } else {
         cs = Board[].filled(ps.len(), board);
         for (i32 k = 0; k < ps.len(); k++) { cs[k] = board.after(ps[k]); }
-        q = finalScoresOf(d, net, cs, 0);
+        q = net.finalScores(cs);
         la = f32[].filled(ps.len(), NONE);
         previewValues = f32[].filled(ps.len(), NONE);
         centres = f64[].filled(2 * ps.len(), 0.0);
@@ -3259,7 +3249,7 @@ export async i32 main(Page page) {
       if (!judgeHelper!.alive) {
         for (i32 x = 0; x < looks.ids.len(); x++) {
           f32[] into = looks.into.get(x);
-          into[looks.at.get(x)] = lookValue(d, net, looks.boards.get(x));
+          into[looks.at.get(x)] = lookValue(net, looks.boards.get(x));
         }
         looks = Looks(Vec.create(), Vec.create(), Vec.create(), Vec.create(), looks.asked);
         judgeHelper = null;
@@ -3292,7 +3282,7 @@ export async i32 main(Page page) {
     if (assisted && !over && ps.len() > 0 && pending < 0) {
       for (i32 x in topOf(q, 3)) {
         if (la[x] == NONE) {
-          await askLook(judgeHelper, looks, cs[x], la, x, d, net);
+          await askLook(judgeHelper, looks, cs[x], la, x, net);
           dirty = true;
         }
       }
@@ -3303,7 +3293,7 @@ export async i32 main(Page page) {
     if (assisted && (coloursOn || warnOn) && !over && pending < 0 && looks.ids.len() == 0 && !introOpen && !paused) {
       i32 candidate = hovered();
       if (candidate >= 0 && la[candidate] == NONE && previewValues[candidate] == NONE) {
-        await askLook(judgeHelper, looks, cs[candidate], previewValues, candidate, d, net);
+        await askLook(judgeHelper, looks, cs[candidate], previewValues, candidate, net);
         dirty = true;
       }
     }
@@ -3380,7 +3370,7 @@ export async i32 main(Page page) {
           aiAnswer = -1;
           aiAsked++;
           if (aiHelper is not null && aiHelper!.alive) { await aiHelper!.ask.write("A \{aiAsked} \{aiPiece} \{aiBoard.compact()}\n".toBytes()); }
-          else { aiAnswer = aiChoice(d, net, aiBoard, aiPiece); }
+          else { aiAnswer = aiChoice(net, aiBoard, aiPiece); }
         }
       }
       // Its answers, as they come: one to an earlier question, from a match since left, is passed over.
@@ -3390,7 +3380,7 @@ export async i32 main(Page page) {
           if (parts.len() == 2 && parseInt(parts[0]) == aiAsked && aiWaiting) { aiAnswer = parseInt(parts[1]); }
         }
         // The worker has gone: the page answers for itself from here.
-        if (!aiHelper!.alive && aiWaiting && aiAnswer < 0) { aiAnswer = aiChoice(d, net, aiBoard, aiPiece); }
+        if (!aiHelper!.alive && aiWaiting && aiAnswer < 0) { aiAnswer = aiChoice(net, aiBoard, aiPiece); }
       }
       if (!aiOver && aiWaiting && aiAnswer >= 0 && aiAnswer < aiAps.len() && matchMs >= aiDue) {
         aiDue += pieceMs(aiLevel);
@@ -4405,8 +4395,8 @@ export async i32 main(Page page) {
         if (k == warnedK) {
           warnedThis = true;
         } else {
-          for (i32 x in topOf(q, 3)) { if (!(la[x] > NONE)) { la[x] = lookValue(d, net, cs[x]); } }
-          if (!(la[k] > NONE) && !(previewValues[k] > NONE)) { previewValues[k] = lookValue(d, net, cs[k]); }
+          for (i32 x in topOf(q, 3)) { if (!(la[x] > NONE)) { la[x] = lookValue(net, cs[x]); } }
+          if (!(la[k] > NONE) && !(previewValues[k] > NONE)) { previewValues[k] = lookValue(net, cs[k]); }
           f32 mine = la[k] > NONE ? la[k] : previewValues[k];
           i32 winnerK = bestIncluding(q, la, k, mine);
           f32 value = winnerK == k ? mine : (la[winnerK] > NONE ? la[winnerK] : q[winnerK]);
@@ -4557,7 +4547,7 @@ export async i32 main(Page page) {
       i32[] wanted = topOf(j.q, 3);
       for (i32 w = 0; w <= wanted.len(); w++) {
         i32 x = w < wanted.len() ? wanted[w] : j.choice;
-        if (j.la[x] == NONE) { await askLook(judgeHelper, looks, j.cs[x], j.la, x, d, net); }
+        if (j.la[x] == NONE) { await askLook(judgeHelper, looks, j.cs[x], j.la, x, net); }
         if (!(j.la[x] > NONE)) { lookNext = x; }
       }
     }

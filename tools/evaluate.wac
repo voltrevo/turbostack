@@ -1,6 +1,6 @@
 // Play games with a model and report how it scores — the one number this project is measured by.
 //
-//     wac run --allow-read tools/evaluate.wac [--metal] legacy|small|standard|large|dual|dual1 <weights> <from> <to> [lookahead]
+//     wac run --allow-read tools/evaluate.wac [--metal] legacy|small|standard|large|dual|dual1|flat <weights> <from> <to> [lookahead]
 //
 // With `lookahead` k, the player — either model — looks one piece further for its k best placements: each is valued as
 // what it scores plus the mean, over the seven pieces that could come next, of the best that piece then allows. A
@@ -10,6 +10,9 @@
 // candidates by the first and values the boards a piece deeper by the second. `dual1` plays by the second throughout; `dual0` by the first throughout, lookahead included.
 // For `dual`, lookahead `k:k2` looks two pieces ahead (`deepLook`): its k best placements, each valued by the one-piece
 // player with k2 candidates for every piece that could come next.
+//
+// `flat` is the `dual` network worked out from tables (`src/spatial.wac`, weights from `tools/flatten.wac`), as the game
+// judges: many times faster, with one piece of lookahead at most.
 //
 // Plays the games of seeds `from` to `to` (mulberry32 piece sequences, 130 lines each, greedy), printing one line a
 // game — `<seed> <score> <positions> <lines> <tetrises>`, as `turbostack-compare`'s `baseline.ts` does — and then the
@@ -29,6 +32,7 @@ import { LegacyScoreModel } from "../src/legacy.wac";
 
 import { playLockstep } from "../src/lockstep.wac";
 import { deepLook, finalScoresOf } from "../src/selfplay.wac";
+import { SpatialNet } from "../src/spatial.wac";
 import { ValueConfig, ValueNet } from "../src/value.wac";
 import { parseInt, splitOn } from "../src/text.wac";
 
@@ -85,6 +89,14 @@ export async i32 main(Sys sys) {
       return out;
     };
     deeper = finalScore;
+  } else if (args[0] == "flat") {
+    if (look2 != 0) {
+      sys.log("evaluate: flat looks at most one piece ahead");
+      return 1;
+    }
+    SpatialNet net = SpatialNet.from(weights);
+    finalScore = (Board[] bs) => net.finalScores(bs);
+    deeper = (Board[] bs) => net.deeperScores(bs);
   } else {
     ValueNet net = ValueNet.create(d, ValueConfig.named(args[0]));
     auto loaded = loadWeights(net.params, weights);
