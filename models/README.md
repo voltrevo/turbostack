@@ -15,4 +15,5 @@
   (`weights/dist5.weights` at `cf579dd`): `self-taught-dual.weights` (v10) refined by five rounds of labelling positions
   with deeper search and fitting to the labels, still with no human games. With one piece of lookahead, as the game
   judges, it scores 29,650 ± 122 on games 1–1,000 (v10: 28,039 ± 147 on the same games); searching two pieces ahead
-  (`deep=4` there), 30,355 ± 94 on games 1–1,600, at about 35 s a game. The game (`web/game.wac`) judges with it.
+  (`deep=4` there), 30,355 ± 94 on games 1–1,600, at about 35 s a game. The game (`web/game.wac`) judges with it. The page
+  carries it as `tools/flatten.wac` lays it out and works it out from tables (`src/spatial.wac`): the same values.

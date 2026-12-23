@@ -12,17 +12,14 @@
 //   placements and times. The boards are played out again from those, and the moves judged here, as they are looked at
 //   and then in order, since the record keeps no values.
 
-import { unbase64 } from "../src/base64.wac";
 import { Page, Element, ElementEvent, Listen, Origin } from "web";
 import { Result, Vec } from "core";
-import { Device, loadWeights } from "tensor";
 import { Board, Placement, pieceName } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
 import { luckSaid } from "../src/luck.wac";
-import { finalScoresOf } from "../src/selfplay.wac";
-import { ValueConfig, ValueNet } from "../src/value.wac";
+import { SpatialNet } from "../src/spatial.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
-import { dualWeights } from "./dualweights.wac";
+import { judgeNet } from "./judgenet.wac";
 import { ZEN_NOTE, Zen } from "../src/zen.wac";
 import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
@@ -497,9 +494,7 @@ export async i32 reviewMain(Page page, string style, string where) {
   });
   app.focus();
 
-  Device d = Device.cpu();
-  ValueNet net = ValueNet.create(d, ValueConfig.dual());
-  bool model = loadWeights(net.params, unbase64(dualWeights())).isOk();
+  SpatialNet net = judgeNet();
 
   // The game asked for.
   Vec<Side> sides = Vec.create();
@@ -624,7 +619,6 @@ export async i32 reviewMain(Page page, string style, string where) {
   } else {
     said = "There is no game at this address.";
   }
-  if (!model && said.len() == 0 && kind == "m-") { said = "The model could not be loaded, so this match's moves cannot be judged here."; }
   if (sides.len() == 0 || said.len() > 0) {
     title.text("Nothing to look back over");
     gone.text(said);
@@ -789,7 +783,7 @@ export async i32 reviewMain(Page page, string style, string where) {
     }
 
     // The judge's work, a little a frame: the move shown first, then the rest of this side's in order.
-    if (!side.model && model) {
+    if (!side.model) {
       i32 work = -1;
       if (!side.steps.get(at).judged) { work = at; }
       else {
@@ -799,14 +793,14 @@ export async i32 reviewMain(Page page, string style, string where) {
       if (work >= 0) {
         Step w = side.steps.get(work);
         if (w.q.len() == 0) {
-          w.q = finalScoresOf(d, net, w.cs, 0);
+          w.q = net.finalScores(w.cs);
         } else {
           i32[] wanted = topOf(w.q, 3);
           i32 look = -1;
           for (i32 x in wanted) { if (look < 0 && !(w.la[x] > NONE)) { look = x; } }
           if (look < 0 && !(w.la[w.choice] > NONE)) { look = w.choice; }
           if (look >= 0) {
-            w.la[look] = lookValue(d, net, w.cs[look]);
+            w.la[look] = lookValue(net, w.cs[look]);
           } else {
             settle(w);
             tallyDirty = true;
