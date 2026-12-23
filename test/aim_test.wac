@@ -3,19 +3,21 @@ import { Check } from "./check.wac";
 import { Board, Placement, PIECE_T, PIECE_O, PIECE_I } from "../src/board.wac";
 import { closest, nextGrid } from "../web/aim.wac";
 
+bool[] all(Placement[] ps) { return bool[].filled(ps.len(), true); }
+
 export string test_clockwise() {
   Check t = Check.create();
   Board b = Board.empty(130);
   Placement[] ps = b.placements(PIECE_T);
   i32 k = 0;
   for (i32 expected in [0x4C40, 0x4E00, 0x4640, 0x0E40]) {
-    t.ok(nextGrid(ps, k) == expected, "clockwise T rotation");
+    t.ok(nextGrid(ps, all(ps), k) == expected, "clockwise T rotation");
     for (i32 x = 0; x < ps.len(); x++) { if (ps[x].grid == expected) { k = x; } }
   }
   ps = b.placements(PIECE_O);
-  t.ok(nextGrid(ps, 0) == ps[0].grid, "square unchanged");
+  t.ok(nextGrid(ps, all(ps), 0) == ps[0].grid, "square unchanged");
   ps = b.placements(PIECE_I);
-  t.ok(nextGrid(ps, ps.len() - 1) == ps[0].grid, "line wraps");
+  t.ok(nextGrid(ps, all(ps), ps.len() - 1) == ps[0].grid, "line wraps");
   return t.report();
 }
 
@@ -23,9 +25,22 @@ export string test_locked_aim() {
   Check t = Check.create();
   Placement[] ps = [Placement(1, 0, 0), Placement(1, 0, 2), Placement(2, 0, 3)];
   f64[] points = [0.0, 0.0, 0.0, 2.0, 0.0, 3.0];
-  t.ok(closest(ps, points, 1, 0.0, 3.0) == 1, "only closest matching orientation");
-  t.ok(closest(ps, points, 1, 0.0, 0.0) == 0, "locked piece follows target");
-  t.ok(closest(ps, points, 0, 0.0, 3.0) == 2, "unlocked considers all");
+  t.ok(closest(ps, points, all(ps), 1, 0.0, 3.0) == 1, "only closest matching orientation");
+  t.ok(closest(ps, points, all(ps), 1, 0.0, 0.0) == 0, "locked piece follows target");
+  t.ok(closest(ps, points, all(ps), 0, 0.0, 3.0) == 2, "unlocked considers all");
+  return t.report();
+}
+
+export string test_open_aim() {
+  Check t = Check.create();
+  Placement[] ps = [Placement(1, 0, 0), Placement(2, 0, 2), Placement(3, 0, 3), Placement(1, 0, 5)];
+  f64[] points = [0.0, 0.0, 0.0, 2.0, 0.0, 3.0, 0.0, 5.0];
+  t.ok(closest(ps, points, [false, true, false, true], 0, 0.0, 0.0) == 1, "a closed placement is passed over");
+  t.ok(closest(ps, points, [false, true, false, true], 1, 0.0, 0.0) == 3, "and within a locked orientation");
+  t.ok(closest(ps, points, [false, true, false, true], 3, 0.0, 0.0) == -1, "none open in the orientation");
+  t.ok(nextGrid(ps, [true, false, true, false], 0) == 3, "rotation passes an orientation with nothing open");
+  t.ok(nextGrid(ps, [false, true, false, true], 1) == 1, "one open only by a later placement keeps its turn");
+  t.ok(nextGrid(ps, [false, true, false, false], 1) == 2, "nowhere else to turn");
   return t.report();
 }
 

@@ -13,6 +13,10 @@
 // the board's own score is still what the moves made. **A room plays match after match** (`again`): the seats, their handicaps and what the room remembers of each
 // player carry over, and between matches players come and go as before the first.
 //
+// **A filter on bad moves is the whole room's** (`src/filter.wac`), set by the host before a match and kept for the next.
+// It is only passed on: each page works out what its player can reach (`web/reach.wac`), which takes the judge's
+// network, and a move the filter would have hidden is still a legal one. Ignoring it gains nothing but worse moves.
+//
 // **What it remembers is each player's pace** in each match they played: their points a second up to the moment
 // first place was decided, which is the one moment every match has at which everyone had played as long. After
 // `SUGGEST_AFTER` matches it works out the handicaps that would make everyone's median pace the same (`suggestion`),
@@ -30,6 +34,7 @@
 import { Zen, raceLead, racePoints } from "../src/zen.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
+import { filterFrom } from "../src/filter.wac";
 import { Pieces } from "../src/game.wac";
 
 /** The lead that wins a place, in time, and how long it must be held; and the tetris each score counts more. */
@@ -162,21 +167,23 @@ export struct Match {
   Vec<f64> paces;
   /** Whether the room has been asked not to suggest handicaps again. */
   bool quiet;
+  /** The percentage of bad moves every player here has filtered out; 0 for none. */
+  i32 filter;
   Zen? zen;
 
   Match create(i32 seed) {
     return Match(Pieces.seeded(seed), Vec.create(), Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                 0, Vec.create(), Vec.create(), false, null);
+                 0, Vec.create(), Vec.create(), false, 0, null);
   }
 
   /**
-   * The room's next match, once this one is done: the same seats with their handicaps, on new boards and new pieces,
+   * The room's next match, once this one is done: the same filter, and the same seats with their handicaps, on new boards and new pieces,
    * gathering again. `null` while a match is still to finish.
    */
   Match? again(this, i32 seed) {
     if (this.state != DONE) { return null; }
     Match next = Match(Pieces.seeded(seed), Vec.create(), Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.paceOf, this.paces, this.quiet, null);
+                       this.games, this.paceOf, this.paces, this.quiet, this.filter, null);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
       next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.handicap, 0.0));
@@ -185,7 +192,7 @@ export struct Match {
   }
 
   /**
-   * The seat that speaks for the room — starts its matches and sets its handicaps: the first whose player is
+   * The seat that speaks for the room — starts its matches and sets its handicaps and its filter: the first whose player is
    * connected, so a room is never left waiting on someone who has gone.
    */
   i32 host(this) {
@@ -198,6 +205,13 @@ export struct Match {
     if (this.state != LOBBY || seat < 0 || seat >= this.seats.len()) { return false; }
     Seat s = this.seats.get(seat);
     s.handicap = multiplierOf(notch);
+    return true;
+  }
+
+  /** The room's filter set, while it is gathering, to one that is offered or to none. */
+  bool filtered(this, i32 percent) {
+    if (this.state != LOBBY || percent != filterFrom(percent)) { return false; }
+    this.filter = percent;
     return true;
   }
 
@@ -493,7 +507,7 @@ export struct Match {
 
   /**
    * The whole room as one line, for someone arriving or coming back: its state, the match's clock, who holds a lead,
-   * how many matches the room has finished, the handicaps it suggests (none, or a notch a seat), and every seat with
+   * how many matches the room has finished, its filter, the handicaps it suggests (none, or a notch a seat), and every seat with
    * its handicap (`x`, and its notch `k`), how many of the room's matches it has played, and its moves so far, each as piece, grid, row,
    * column and time, from which its board is replayed.
    */
@@ -515,7 +529,7 @@ export struct Match {
     for (i32 i = 0; i < to.len(); i++) { suggested += (i > 0 ? "," : "") + "\{notchOf(to[i])}"; }
     i64 until = this.state == COUNTING && this.startAt > now ? this.startAt - now : 0 as i64;
     return "{\"t\":\"room\",\"state\":\{this.state},\"in\":\{until},\"ms\":\{this.state >= PLAYING ? this.ms(this.state == DONE ? this.endAt : now) : 0 as i64}"
-         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"suggest\":[" + suggested + "],\"seats\":[" + seats + "]}";
+         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"filter\":\{this.filter},\"suggest\":[" + suggested + "],\"seats\":[" + seats + "]}";
   }
 
   /** Who is in the room and whether they are connected, for when only that has changed. */

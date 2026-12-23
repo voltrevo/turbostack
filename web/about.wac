@@ -50,7 +50,8 @@ Node aboutArticle() {
         <p>Every move you make is judged by a neural network that learned the game from nothing but self-play. It shows
           where your move ranks, what it expects it to cost, and what it would have done instead. Everything that does
           this, from the training loop on a GPU to the page in your browser, is written in one language.</p>
-        <p>Open Help while playing to colour-code the placement or see the AI’s choice.</p>
+        <p>Open Help while playing to colour-code the placement see the AI’s choice, or filter
+          out bad moves.</p>
       </header>
 
       <section>
@@ -203,7 +204,7 @@ Node aboutArticle() {
             sequence;</li>
           <li>the value of every placement the piece had, your choice, and the model's;</li>
           <li>how long you took, whether preview assistance was enabled, whether the mistake warning was on and stopped
-            this move first, whether the piece was the easier of two, whether the move replaced one you took back,
+            this move first, whether the piece was the easier of two, what share of bad moves was filtered out, whether the move replaced one you took back,
             whether you used a mouse or touch, whether you locked the rotation, and, with the timer on, its level, the
             time you had and the lives you had left;</li>
           <li>the server's time when it arrived.</li>
@@ -233,7 +234,7 @@ Node aboutArticle() {
           and the match goes on without them meanwhile.</p>
         <p>A room plays as many matches as its players like: when one ends, whoever started it can call a rematch,
           and players can join or leave before the next begins. They can also give anyone a handicap, a number
-          their score is multiplied by in the race. After three matches the room offers handicaps that would have
+          their score is multiplied by in the race, or filter out a share of the worst moves for everyone in the room. After three matches the room offers handicaps that would have
           made everyone's median pace the same, pace being points a second up to the moment first place was
           decided. While a room is open the server remembers each player's pace in each of its matches for that; it
           is forgotten when the room closes.</p>

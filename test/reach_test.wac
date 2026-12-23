@@ -80,7 +80,7 @@ bool verify(Board b, i32 piece) {
       for (i32 k = 0; k < ps.len(); k++) {
         if (ps[k].row == row && ps[k].col == col && ps[k].grid == grids[r]) { at = k; }
       }
-      if (at < 0 || nextGrid(ps, at) != grids[(r + 1) % turns]) { return false; }
+      if (at < 0 || nextGrid(ps, bool[].filled(ps.len(), true), at) != grids[(r + 1) % turns]) { return false; }
       count++;
     }
     for (i32 d = 0; d < 5; d++) {

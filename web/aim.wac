@@ -2,26 +2,34 @@ import { Placement } from "../src/board.wac";
 
 // Every orientation has a straight drop on a live board. Its first occurrence
 // is in clockwise order, even when more tucks follow the original choices.
-export i32 nextGrid(Placement[] ps, i32 current) {
+// Orientations with nothing open (see `reach.wac`) are passed over.
+export i32 nextGrid(Placement[] ps, bool[] open, i32 current) {
   i32[] grids = i32[].filled(4, 0);
+  bool[] any = bool[].filled(4, false);
   i32 count = 0;
-  for (Placement p in ps) {
+  i32 at = 0;
+  for (i32 k = 0; k < ps.len(); k++) {
     i32 i = 0;
-    while (i < count && grids[i] != p.grid) { i++; }
-    if (i < count) { continue; }
-    if (count > 0 && grids[count - 1] == ps[current].grid) { return p.grid; }
-    grids[count] = p.grid;
-    count++;
+    while (i < count && grids[i] != ps[k].grid) { i++; }
+    if (i == count) {
+      grids[count] = ps[k].grid;
+      count++;
+    }
+    if (open[k]) { any[i] = true; }
+    if (ps[k].grid == ps[current].grid) { at = i; }
   }
-  return grids[0];
+  for (i32 step = 1; step < count; step++) {
+    if (any[(at + step) % count]) { return grids[(at + step) % count]; }
+  }
+  return grids[at];
 }
 
-// Zero means automatic orientation. The same test drives the Dev region map.
-export i32 closest(Placement[] ps, f64[] points, i32 grid, f64 i, f64 j) {
+// Of the open placements. Zero means automatic orientation. The same test drives the Dev region map.
+export i32 closest(Placement[] ps, f64[] points, bool[] open, i32 grid, f64 i, f64 j) {
   i32 best = -1;
   f64 near = 0.0;
   for (i32 k = 0; k < ps.len(); k++) {
-    if (grid != 0 && ps[k].grid != grid) { continue; }
+    if (!open[k] || (grid != 0 && ps[k].grid != grid)) { continue; }
     f64 di = points[2 * k] - i;
     f64 dj = points[2 * k + 1] - j;
     f64 d = di * di + dj * dj;
