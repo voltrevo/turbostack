@@ -1872,7 +1872,7 @@ export async i32 main(Page page) {
   Element filterRow = helpCard.append("label");
   Element filterLabel = filterRow.append("span");
   filterLabel.append("b").text("Filter bad moves");
-  filterLabel.append("small").text("Drop roughly this share of moves, worst first.");
+  filterLabel.append("small").text("Drop this share of each piece’s moves, worst first.");
   Element filterPick = filterRow.append("select");
   filterPick.attr("aria-label", "Filter bad moves");
   offerFilters(filterPick);
@@ -1917,7 +1917,7 @@ export async i32 main(Page page) {
   roomFilter.attr("class", "roomfilter hidden");
   Element roomFilterLabel = roomFilter.append("span");
   roomFilterLabel.append("b").text("Filter bad moves");
-  roomFilterLabel.append("small").text("For everyone: drop roughly this share of moves, worst first.");
+  roomFilterLabel.append("small").text("For everyone: drop this share of each piece’s moves, worst first.");
   Element roomFilterPick = roomFilter.append("select");
   roomFilterPick.attr("aria-label", "Filter bad moves for everyone");
   offerFilters(roomFilterPick);
