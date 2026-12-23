@@ -1,4 +1,4 @@
 dist/
 runs/
-web/dualweights.wac
+web/judgeweights.wac
 server/data/

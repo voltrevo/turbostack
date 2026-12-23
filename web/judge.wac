@@ -3,7 +3,20 @@
 
 import { Board, Placement } from "../src/board.wac";
 import { lookahead } from "../src/lookahead.wac";
-import { SpatialNet } from "../src/spatial.wac";
+import { SpatialNet, correction } from "../src/spatial.wac";
+import { whole } from "./draw.wac";
+
+/**
+ * The lines left the judge and the AI are told of in a match, which has no end in lines, whatever has been cleared:
+ * enough that the network, told the pieces they come to, always hears the most it knows.
+ */
+export static i32 ENDLESS = 1000;
+
+/** What to add to the judge's values of a move on `b` to show them as forecasts of the game's score: none in a match. */
+export f64 shownShift(Board b) { return b.linesRemaining() > 130 ? 0.0 : correction(b.linesRemaining()); }
+
+/** The value `v` of a placement leaving `c`, as a forecast to show: a game over there comes to its score. */
+export i32 forecast(f32 v, Board c, f64 shift) { return whole((v as f64) + (c.finished ? 0.0 : shift)); }
 
 /** A move's grade by the expected points it cost: the bounds are first guesses, to be set from measured play. */
 export static f64[] GRADE_BOUNDS = [15.0, 100.0, 300.0, 800.0];

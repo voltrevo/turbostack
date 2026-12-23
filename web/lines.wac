@@ -21,6 +21,9 @@ export f64 numberIn(string line, string key) {
   return to > from ? parseNumber(line.slice(from, to)) : 0.0 - 1.0;
 }
 
+/** What a kept move adds to its values to show them as forecasts (`shownShift`): nothing for one kept before that was. */
+export f64 shiftIn(string line) { return line.indexOf("\"shift\":") >= 0 ? numberIn(line, "shift") : 0.0; }
+
 /** A string in one of those lines, by key; "" when it is not there. */
 export string textIn(string line, string key) {
   string k = "\"" + key + "\":\"";

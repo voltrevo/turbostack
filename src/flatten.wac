@@ -1,37 +1,61 @@
-// A `dual` network's weights laid out as `SpatialNet.from` reads them (`src/spatial.wac`): plain 32-bit floats, columns
-// counted from the right, the hidden units' biases as one more input, and each output with its bias after it.
+// The weights of a network of the judge's shape, from a checkpoint to what `src/spatial.wac` reads: one run of floats,
+// columns counted from the right, the hidden units' biases as one more input, and each output with its bias after it.
 
 import { Vec } from "core";
-import { ValueConfig, ValueNet } from "./value.wac";
+import { Device, Variable } from "tensor";
 
-export u8[] flattened(ValueNet net) {
-  ValueConfig c = net.config;
+/** Variables for `loadWeights` to fill: the shapes of the judge's network, told `told` numbers, with `heads` outputs. */
+export Variable[] judgeParams(Device d, i32 told, i32 heads) {
+  i32[][] shapes = [[4, 3, 1, 16], [16], [1, 10, 16, 24], [24], [18, 1, 16, 16], [16], [592 + told, 64], [64], [64, 64], [64], [64, heads], [heads]];
+  Variable[] p = Variable[].filled(shapes.len(), d.variable(d.zeros([1]), "x"));
+  for (i32 k = 0; k < p.len(); k++) { p[k] = d.variable(d.zeros(shapes[k]), "\{k}"); }
+  return p;
+}
+
+/** The weights in `params`, which are `judgeParams` or those of a `dual` `ValueNet`, as `SpatialNet` wants them. */
+export f32[] flattened(Variable[] params) {
   f32[][] p = f32[][].filled(12, f32[]());
-  for (i32 k = 0; k < 12; k++) { p[k] = net.params[k].valuesNow(); }
+  for (i32 k = 0; k < 12; k++) { p[k] = params[k].valuesNow(); }
   Vec<f32> out = Vec.create();
-  for (i32 i = 0; i < 4; i++) { for (i32 j = 2; j >= 0; j--) { part(out, p[0], (i * 3 + j) * c.conv, c.conv); } }
-  part(out, p[1], 0, c.conv);
-  for (i32 x = 9; x >= 0; x--) { part(out, p[2], x * c.conv * c.rows, c.conv * c.rows); }
-  part(out, p[3], 0, c.rows);
+  for (i32 i = 0; i < 4; i++) { for (i32 j = 2; j >= 0; j--) { part(out, p[0], (i * 3 + j) * 16, 16); } }
+  part(out, p[1], 0, 16);
+  for (i32 x = 9; x >= 0; x--) { part(out, p[2], x * 16 * 24, 16 * 24); }
+  part(out, p[3], 0, 24);
   part(out, p[4], 0, p[4].len());
-  part(out, p[5], 0, c.cols);
-  i32 rows = 18 * c.rows * c.hidden;
+  part(out, p[5], 0, 16);
+  i32 rows = 18 * 24 * 64;
+  i32 seen = rows + 10 * 16 * 64;
   part(out, p[6], 0, rows);
-  for (i32 x = 9; x >= 0; x--) { part(out, p[6], rows + x * c.cols * c.hidden, c.cols * c.hidden); }
-  part(out, p[6], rows + 10 * c.cols * c.hidden, 3 * c.hidden);
-  part(out, p[7], 0, c.hidden);
+  for (i32 x = 9; x >= 0; x--) { part(out, p[6], rows + x * 16 * 64, 16 * 64); }
+  part(out, p[6], seen, p[6].len() - seen);
+  part(out, p[7], 0, 64);
   part(out, p[8], 0, p[8].len());
-  part(out, p[9], 0, c.hidden);
-  for (i32 h = 0; h < c.heads; h++) {
-    for (i32 k = 0; k < c.hidden; k++) { out.push(p[10][k * c.heads + h]); }
+  part(out, p[9], 0, 64);
+  i32 heads = p[11].len();
+  for (i32 h = 0; h < heads; h++) {
+    for (i32 k = 0; k < 64; k++) { out.push(p[10][k * heads + h]); }
     out.push(p[11][h]);
   }
-  u8[] bytes = u8[].filled(out.len() * 4, 0 as u8);
-  for (i32 i = 0; i < out.len(); i++) {
-    u32 bits = f32.toBits(out.get(i));
-    for (i32 j = 0; j < 4; j++) { bytes[i * 4 + j] = ((bits >> (8 * j)) & 255) as~ u8; }
-  }
-  return bytes;
+  return out.toArray();
 }
 
 void part(Vec<f32> out, f32[] from, i32 at, i32 n) { for (i32 k = 0; k < n; k++) { out.push(from[at + k]); } }
+
+/** `w` in 16 bits each, as `unpacked` reads it: for every `RUN` of them the size of a step, then how many steps each is. */
+export u8[] packed(f32[] w, i32 run) {
+  Vec<u8> out = Vec.create();
+  for (i32 at = 0; at < w.len(); at += run) {
+    i32 to = at + run < w.len() ? at + run : w.len();
+    f32 most = 0.0;
+    for (i32 k = at; k < to; k++) { f32 a = w[k] < 0.0 ? -w[k] : w[k]; if (a > most) { most = a; } }
+    f32 step = most > 0.0 ? most / 32767.0 : 1.0;
+    u32 bits = f32.toBits(step);
+    for (i32 j = 0; j < 4; j++) { out.push(((bits >> (8 * j)) & 255) as~ u8); }
+    for (i32 k = at; k < to; k++) {
+      i32 v = (((w[k] / step) as f64).round() as~ i32) & 65535;
+      out.push((v & 255) as~ u8);
+      out.push((v >> 8) as~ u8);
+    }
+  }
+  return out.toArray();
+}

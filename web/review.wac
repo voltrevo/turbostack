@@ -21,8 +21,8 @@ import { parseInt, parseNumber } from "../src/text.wac";
 import { judgeNet } from "./judgenet.wac";
 import { ZEN_NOTE, Zen } from "../src/zen.wac";
 import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
-import { GRADE_BOUNDS, NONE, bestOf, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
-import { recordedAiScore, recordedScore, ago, numberIn, pushLines, textIn } from "./lines.wac";
+import { ENDLESS, GRADE_BOUNDS, NONE, bestOf, forecast, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
+import { recordedAiScore, recordedScore, ago, numberIn, shiftIn, pushLines, textIn } from "./lines.wac";
 import { handicapShown, multiplierOf } from "./room.wac";
 
 static i32 CELL = 24;
@@ -54,6 +54,8 @@ struct Step {
   i32 best;
   f64 loss;
   i32 rank;
+  /** Added to the values to show them as forecasts, as kept with the move: none for one judged by dist5 or in a match. */
+  f64 shift;
 }
 
 /** One player's side of a game: theirs, another's in a room, or the AI's. */
@@ -160,7 +162,7 @@ f32 valueOf(Step s, i32 k) { return s.la[k] > NONE ? s.la[k] : s.q[k]; }
 Step stepOn(Board b, u8[] colours, i32 number, i32 piece, i32 choice, f64 ms, f64 at, i32 recorded) {
   Placement[] ps = b.recordedPlacements(piece, recorded);
   Board[] cs = b.successors(ps);
-  return Step(number, b, colours, piece, ps, cs, f32[](), f32[].filled(ps.len(), NONE), choice, ms, at, false, 0, 0.0, 0);
+  return Step(number, b, colours, piece, ps, cs, f32[](), f32[].filled(ps.len(), NONE), choice, ms, at, false, 0, 0.0, 0, 0.0);
 }
 
 /** The verdict on a move whose values are in: the model's choice, what the player's cost, and where it ranked. */
@@ -242,6 +244,7 @@ Side sideOfLines(Vec<string> rows, string name) {
         i32 x = whole(la[k]);
         if (x >= 0 && x < s.la.len()) { s.la[x] = la[k + 1] as~ f32; }
       }
+      s.shift = shiftIn(row);
       settle(s);
     }
     side.steps.push(s);
@@ -257,7 +260,7 @@ Side sideOfLines(Vec<string> rows, string name) {
 
 /**
  * A side played out again from its moves: `log` is `piece, placement, when` for each, or with `pieces`, `placement,
- * when` and the pieces dealt from it. As in a match, the board is told 130 lines remain at every move.
+ * when` and the pieces dealt from it. As in a match, the board is told `ENDLESS` lines remain at every move.
  */
 Side sideOfLog(string name, f64[] log, Pieces? pieces) {
   Side side = Side(name, false, false, "", 1.0, Vec.create(), u8[].filled(200, 0 as u8), 0, 0);
@@ -268,7 +271,7 @@ Side sideOfLog(string name, f64[] log, Pieces? pieces) {
     i32 piece = pieces is null ? whole(log[i]) : pieces!.next();
     i32 choice = whole(log[i + width - 2]);
     if (piece < 0 || piece > 6) { break; }
-    b.linesMax = b.linesCleared + 130;
+    b.linesMax = b.linesCleared + ENDLESS;
     Step s = stepOn(b, colours, i / width + 1, piece, choice, 0.0 - 1.0, log[i + width - 1], 0);
     if (choice < 0 || choice >= s.ps.len()) { break; }
     side.steps.push(s);
@@ -910,7 +913,7 @@ export async i32 reviewMain(Page page, string style, string where) {
         gradeLine.text(gradeFor(s.choice == s.best, s.loss));
         detail1.text(s.choice == s.best ? "The model would have played this too."
                      : "\{ordinal(s.rank)} of \{s.ps.len()} placements · costs about \{thousands(whole(s.loss))} points");
-        detail2.text("Model expects \{thousands(whole(valueOf(s, s.best) as f64))} after its move, \{thousands(whole(valueOf(s, s.choice) as f64))} after \{whose}"
+        detail2.text("Model expects \{thousands(forecast(valueOf(s, s.best), s.cs[s.best], s.shift))} after its move, \{thousands(forecast(valueOf(s, s.choice), s.cs[s.choice], s.shift))} after \{whose}"
                      + (s.ms >= 0.0 ? " · \{whole(s.ms / 100.0) / 10}.\{whole(s.ms / 100.0) % 10} s to decide" : ""));
         legend.text(s.choice == s.best ? "Filled: the move played, and the model's" : "Filled: the move played · outlined: the model's");
       }
