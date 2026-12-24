@@ -1,3 +1,4 @@
+import { secretOf } from "../src/race.wac";
 import { Check } from "./check.wac";
 import { Board, Placement, PIECE_I } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
@@ -34,16 +35,15 @@ export string test_slide_off_a_ledge_then_drop_in_a_room() {
   t.ok(well(old) == -1 && k >= old.len(), "landing underneath the overhang");
   if (k >= 0) {
     t.ok(b.choices(PIECE_I)[k].compact() == b.after(ps[k]).compact(), "training sees the same tuck");
-    Match m = Match.create(7);
+    Match m = Match.create(secretOf(7));
     m.join("a", "", "a");
     m.join("b", "", "b");
     m.start(0 as i64);
     m.tick(COUNT_MS);
-    m.pieceAt(0);
-    m.dealt.set(0, PIECE_I);
     Seat seat = m.seats.get(0);
     seat.board = b;
-    t.ok(m.move(0, 1, k, COUNT_MS) == "", "referee accepts the tuck");
+    seat.piece = PIECE_I;
+    t.ok(m.move(0, 1, k, PIECE_I, COUNT_MS) == "", "referee accepts the tuck");
     t.ok(m.seats.get(0).board.compact() == b.after(ps[k]).compact(), "same result in the room");
   }
   b.flip(11, 2);

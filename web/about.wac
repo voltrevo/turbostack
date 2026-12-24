@@ -225,23 +225,25 @@ Node aboutArticle() {
       <section>
         <h2>Rooms</h2>
         <p>A room is a match among up to eight players, by invitation: whoever makes it sends the others its link or
-          its six-character code. Everyone plays the same pieces, each on a board of their own, and the server deals
-          them and referees. Both rooms and matches against the AI use line points plus Zen #38’s forecast
+          its six-character code. Each player has a board of their own, and the server deals
+          the pieces and referees. Both rooms and matches against the AI use line points plus Zen #38’s forecast
           for the next 100 pieces, minus its forecast for an empty board. Negative scores count as zero in the race; if everyone left has topped out, full scores decide a tie at zero. The graph shows the full score.
-          A top-out leaves zero future points. Handicaps multiply the whole result. First place goes to whoever leads the next player by 20 seconds, at their own pace, for
+          A top-out leaves zero future points. First place goes to whoever leads the next player by 20 seconds, at their own pace, for
           ten seconds; then second place is raced for the same way, and so on. A board that tops out keeps its score
           for the others to beat. There is no pause: a player who drops out can come back to their seat at any time,
           and the match goes on without them meanwhile.</p>
         <p>A room plays as many matches as its players like: when one ends, whoever started it can call a rematch,
-          and players can join or leave before the next begins. They can also give anyone a handicap, a number
-          their score is multiplied by in the race, or filter out a share of the worst moves for everyone in the room. After three matches the room offers handicaps that would have
-          made everyone's median pace the same, pace being points a second up to the moment first place was
-          decided. While a room is open the server remembers each player's pace in each of its matches for that; it
-          is forgotten when the room closes.</p>
+          and players can join or leave before the next begins. Whoever started
+          it can also filter out a share of the worst moves for everyone in the room.</p>
+        <p>To even up a match, whoever started the room can give any player luck, from very cruel pieces to very kind
+          ones. It works as it does in a game alone, by tilting the odds of each piece on that player's own board, and
+          the scores and the race are left plain. Every deal draws once for the whole room, so players with no luck all
+          get the same pieces, and a player with luck gets the same piece as they do as often as their odds allow.
+          Everyone in the room sees each player's luck, and it stays for the next match until it is changed.</p>
         <p>In a room the others see the name you give there, your board and your score as you play, and so does anyone
           with the room's link, who can watch without playing. You can play without an account, and then the server
           keeps nothing of the match for you. With one, the match joins <em>Your games</em>: the server keeps one
-          record of it, with each player's name, place, score and moves, which the players who had accounts can see
+          record of it, with each player's name, place, score, luck and moves, which the players who had accounts can see
           for as long as games are kept. Deleting your account takes your name and your moves out of that record;
           the others still see that someone played, with a place and a score. Matches against the AI are listed in
           <em>Your games</em> too, with the AI's moves. Looking back over a room's match shows every player's moves

@@ -28,11 +28,10 @@ export string test_zen_score() {
 export string test_zen_room() {
   Check t = Check.create();
   Rival r = Rival.named(Zen.create(), "Player", true);
-  r.handicap = 1.25;
   r.played(1, 0, 0x00f0, 17, 6, 1000.0);
   r.played(1, 0, 0x00f0, 17, 6, 1000.0);
-  t.ok(r.countedScores().len() == 1 && r.countedScores().get(0) == 305, "one adjusted point per move, handicap applied");
-  t.ok(r.shown() == 305 && r.scoredAt() == 1000.0 && r.board.score == 0, "board value counts before a clear");
+  t.ok(r.countedScores().len() == 1 && r.countedScores().get(0) == 244, "one adjusted point per move");
+  t.ok(r.shown() == 244 && r.scoredAt() == 1000.0 && r.board.score == 0, "board value counts before a clear");
   r.played(2, 0, 0x00f0, 17, 2, 2000.0);
   r.played(3, 1, 0x0660, 17, -1, 3000.0);
   r.played(4, 0, 0x00f0, 17, 6, 4000.0);

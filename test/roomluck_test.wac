@@ -1,0 +1,210 @@
+// A room's deal: each player's own odds, the same race for everyone, and a page and its referee that never disagree.
+import { math } from "core";
+import { Check } from "./check.wac";
+import { Board, PIECE_COUNT } from "../src/board.wac";
+import { evenOdds, firstOf, luckOdds, oddsOf, racePiece } from "../src/luck.wac";
+import { Pieces } from "../src/game.wac";
+import { raceTimes, secretOf } from "../src/race.wac";
+import { Zen } from "../src/zen.wac";
+import { COUNT_MS, LOG_WIDTH, Match, PLAYING, Seat } from "../server/match.wac";
+import { RoomView } from "../web/room.wac";
+import { handicapOf, handicapShown, luckOf, wasLucky } from "../web/lines.wac";
+
+export string test_a_race_keeps_each_players_odds() {
+  Check t = Check.create();
+  i32[][] all = [evenOdds(), oddsOf([4.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]), oddsOf([0.02, 0.05, 0.1, 0.13, 0.2, 0.2, 0.3])];
+  i32 n = 60000;
+  i32[][] seen = [i32[].filled(PIECE_COUNT, 0), i32[].filled(PIECE_COUNT, 0), i32[].filled(PIECE_COUNT, 0)];
+  // How often two of them get the same piece, and what the odds say it should be: over the pieces, the sum of
+  // 1 / Σ_j max(p_j / p_i, q_j / q_i).
+  i32[] same = [0, 0, 0];
+  for (i32 k = 0; k < n; k++) {
+    i64[] times = raceTimes(secretOf(99), k);
+    i32[] got = [firstOf(times, all[0]), firstOf(times, all[1]), firstOf(times, all[2])];
+    for (i32 x = 0; x < 3; x++) {
+      seen[x][got[x]]++;
+      if (got[x] == got[(x + 1) % 3]) { same[x]++; }
+    }
+  }
+  for (i32 x = 0; x < 3; x++) {
+    f64 total = 0.0;
+    for (i32 o in all[x]) { total += o as f64; }
+    f64 chi = 0.0;
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      f64 want = (n as f64) * (all[x][p] as f64) / total;
+      chi += ((seen[x][p] as f64) - want) * ((seen[x][p] as f64) - want) / want;
+    }
+    // Six degrees of freedom: more than 22.5 comes once in a thousand.
+    t.ok(chi < 22.5, "player \{x}'s own odds, χ² \{chi}");
+    i32[] a = all[x];
+    i32[] b = all[(x + 1) % 3];
+    f64 share = 0.0;
+    for (i32 i = 0; i < PIECE_COUNT; i++) {
+      f64 sum = 0.0;
+      for (i32 j = 0; j < PIECE_COUNT; j++) {
+        f64 r = (a[j] as f64) / (a[i] as f64);
+        f64 s = (b[j] as f64) / (b[i] as f64);
+        sum += r > s ? r : s;
+      }
+      share += 1.0 / sum;
+    }
+    f64 got = (same[x] as f64) / (n as f64);
+    t.ok(got > share - 0.01 && got < share + 0.01, "the same piece \{got} of the time, and \{share} is what the odds allow");
+  }
+  return t.report();
+}
+
+export string test_a_race_is_whole_numbers_that_fit() {
+  Check t = Check.create();
+  i64 most = 0 as i64;
+  for (i32 k = 0; k < 20000; k++) {
+    for (i64 x in raceTimes(secretOf(k * 7 - 9), k)) {
+      t.ok(x >= 1 as i64, "a time is at least 1");
+      if (x > most) { most = x; }
+    }
+  }
+  // Under 2^37, so exact in a JSON number, and under 2^63 times the largest odds.
+  t.ok(most < 137438953472 as i64, "the longest is \{most}");
+  t.ok(firstOf([5 as i64, 5 as i64, 5 as i64], [1, 1, 1]) == 0 && firstOf([6 as i64, 4 as i64, 9 as i64], [3, 1, 3]) == 0, "ties go to the first");
+  i64[] a = raceTimes(secretOf(1), 0);
+  i64[] b = raceTimes(secretOf(1), 1);
+  i64[] c = raceTimes(secretOf(2), 0);
+  t.ok(a[0] != b[0] && a[0] != c[0], "every deal and every seed its own");
+  return t.report();
+}
+
+/** A match of seats at `levels`, under way. */
+Match playing(i32 seed, f64[] levels) {
+  Match m = Match.create(secretOf(seed));
+  for (i32 i = 0; i < levels.len(); i++) {
+    m.join("p\{i}", "", "t\{i}");
+    m.lucky(i, levels[i]);
+  }
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  m.out.clear();
+  return m;
+}
+
+/** A move for `s` that a fair player might make: the best of its piece's landings by Zen, or now and then another. */
+i32 choiceFor(Zen zen, Seat s, Pieces dice) {
+  Board[] cs = s.board.choices(s.piece);
+  if (dice.uniform() < 0.1) { return (dice.uniform() * (cs.len() as f64)).floor() as~ i32; }
+  f64[] f = zen.forecasts(cs);
+  i32 best = 0;
+  for (i32 k = 1; k < cs.len(); k++) { if (f[k] + (cs[k].score as f64) > f[best] + (cs[best].score as f64)) { best = k; } }
+  return best;
+}
+
+export string test_no_luck_is_the_same_pieces_for_all() {
+  Check t = Check.create();
+  Zen zen = Zen.create();
+  Pieces dice = Pieces.seeded(3);
+  // Two with none, on boards that go their own ways, beside one with luck.
+  Match m = playing(5, [0.0, 2.0, 0.0]);
+  for (i32 n = 1; n <= 80; n++) {
+    for (i32 i in [0, 1, 2]) {
+      Seat s = m.seats.get(i);
+      if (s.over || m.state != PLAYING) { continue; }
+      t.ok(m.move(i, n, choiceFor(zen, s, dice), s.piece, COUNT_MS + 1 as i64) == "", "move");
+    }
+  }
+  Seat a = m.seats.get(0);
+  Seat b = m.seats.get(2);
+  t.ok(a.count() > 20 && b.count() > 20, "played");
+  i32 both = a.count() < b.count() ? a.count() : b.count();
+  for (i32 k = 0; k < both; k++) { t.ok(a.log.get(k * LOG_WIDTH) == b.log.get(k * LOG_WIDTH), "piece \{k}"); }
+  t.ok(a.board.compact() != b.board.compact(), "on different boards");
+  return t.report();
+}
+
+export string test_a_page_deals_itself_what_the_referee_does() {
+  Check t = Check.create();
+  Zen zen = Zen.create();
+  Pieces dice = Pieces.seeded(11);
+  i32 ahead = 0;
+  for (i32 seed = 1; seed <= 2; seed++) {
+    f64[] levels = [2.0, 1.5, 1.0, 0.5, -0.5, -1.0, -1.5, -2.0];
+    Match m = playing(seed, levels);
+    RoomView[] pages = RoomView[].filled(levels.len(), RoomView.create());
+    for (i32 i = 0; i < levels.len(); i++) {
+      pages[i] = RoomView.create();
+      pages[i].hear(m.snapshot(COUNT_MS), 0.0);
+      pages[i].hear("{\"t\":\"you\",\"seat\":\{i},\"token\":\"t\{i}\",\"match\":\"x\"}", 0.0);
+      for (string line in m.deal(i)) { pages[i].hear(line, 0.0); }
+    }
+    for (i32 n = 1; n <= 60; n++) {
+      for (i32 i = 0; i < levels.len(); i++) {
+        Seat s = m.seats.get(i);
+        if (s.over || m.state != PLAYING) { continue; }
+        RoomView page = pages[i];
+        if (n % 17 == 0) {
+          // The page is loaded again, with this piece in play.
+          page = RoomView.create();
+          page.hear(m.snapshot(COUNT_MS), 0.0);
+          page.hear("{\"t\":\"you\",\"seat\":\{i},\"token\":\"t\{i}\",\"match\":\"x\"}", 0.0);
+          for (string line in m.deal(i)) { page.hear(line, 0.0); }
+          pages[i] = page;
+        }
+        t.ok(page.dealt(n) == s.piece, "seat \{i} is on the referee's piece at \{n}");
+        t.ok(page.dealt(n + 1) == -1 && page.dealt(n + 2) == -1, "and cannot know the next before it lands");
+        i32 k = choiceFor(zen, s, dice);
+        auto p = s.board.placements(s.piece)[k];
+        page.seats.get(i).played(n, s.piece, p.grid, p.row, p.col, 1.0);
+        // Worked out before the referee has even heard of the move.
+        i32 guess = page.dealt(n + 1);
+        t.ok(m.move(i, n, k, s.piece, COUNT_MS + 1 as i64) == "", "move");
+        if (s.piece >= 0) {
+          t.ok(guess == s.piece, "seat \{i} works out piece \{n + 1}: \{guess}, \{s.piece}");
+          ahead++;
+        }
+        for (string line in m.deal(i)) { page.hear(line, 0.0); }
+      }
+    }
+  }
+  t.ok(ahead > 500, "over many boards: \{ahead}");
+  return t.report();
+}
+
+export string test_the_referees_piece_stands() {
+  Check t = Check.create();
+  Match m = playing(4, [1.0, 0.0]);
+  RoomView page = RoomView.create();
+  page.hear(m.snapshot(COUNT_MS), 0.0);
+  page.hear("{\"t\":\"you\",\"seat\":0,\"token\":\"t0\",\"match\":\"x\"}", 0.0);
+  string[] told = m.deal(0);
+  t.ok(told.len() == 2 && told[0].indexOf("\"t\":\"piece\",\"n\":1") > 0 && told[1].indexOf("\"t\":\"times\",\"n\":2") > 0, "luck is told the times of the next deal");
+  t.ok(m.deal(1)[1].indexOf("\"t\":\"piece\",\"n\":2") > 0, "and none is told the piece");
+  for (string line in told) { page.hear(line, 0.0); }
+  i32 other = (page.dealt(1) + 1) % 7;
+  page.hear("{\"t\":\"piece\",\"n\":1,\"piece\":\{other}}", 0.0);
+  t.ok(page.dealt(1) == other, "a piece said again replaces the one kept");
+  // Everything afresh, after a refusal: nothing worked out before is kept.
+  page.hear(m.snapshot(COUNT_MS), 0.0);
+  t.ok(page.dealt(1) == -1 && page.dealt(2) == -1, "nothing until told");
+  return t.report();
+}
+
+export string test_a_rematch_deals_afresh_with_the_same_luck() {
+  Check t = Check.create();
+  Match m = playing(4, [1.5, 0.0]);
+  m.close(COUNT_MS + 5000 as i64);
+  Match next = m.again(secretOf(77))!;
+  t.ok(next.seats.get(0).luck == 1.5 && next.seats.get(1).luck == 0.0 && next.seats.get(0).piece == -1, "luck kept, nothing dealt yet");
+  t.ok(next.lucky(0, -1.0) && next.start(0 as i64), "and it can be changed before the start");
+  next.tick(COUNT_MS);
+  Zen zen = Zen.create();
+  t.ok(next.seats.get(0).piece == racePiece(raceTimes(secretOf(77), 0), Board.empty(130), -1.0, (Board[] after) => zen.forecasts(after)), "its own race");
+  return t.report();
+}
+
+export string test_records_from_before_rooms_had_luck() {
+  Check t = Check.create();
+  t.ok(handicapOf("{\"name\":\"a\",\"x\":2.00,\"raceScore\":900,\"k\":12}") > 1.995 && handicapOf("{\"name\":\"a\",\"x\":2.00,\"raceScore\":900,\"k\":12}") < 1.996, "by its notch");
+  t.ok(handicapOf("{\"name\":\"a\",\"x\":0.50,\"k\":-12}") < 0.502 && handicapOf("{\"x\":1.00,\"raceScore\":5,\"k\":0}") == 1.0, "below 1, and 1");
+  t.ok(handicapOf("{\"name\":\"a\",\"x\":1.30,\"score\":900}") == 1.3 && handicapOf("{\"name\":\"a\",\"score\":900}") == 1.0, "the oldest by x, and none before that");
+  t.ok(handicapShown(1.25) == "×1.25" && handicapShown(10.0) == "×10.00" && handicapShown(0.1) == "×0.10", "shown to two places");
+  string now = "{\"how\":\"room\",\"raceScore\":900,\"luck\":-1.5}";
+  t.ok(handicapOf(now) == 1.0 && luckOf(now, "luck") == -1.5 && !wasLucky(now), "one with luck has no handicap, and is no solo game with luck");
+  return t.report();
+}

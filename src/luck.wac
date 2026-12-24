@@ -1,6 +1,7 @@
-// Luck in a solo game: how kind its deal is, from `0 - LUCK_MOST` to `LUCK_MOST`, 0 being the even deal of `Pieces`.
+// Luck: how kind a deal is, from `0 - LUCK_MOST` to `LUCK_MOST`, 0 being the even deal. A game played alone has one for
+// its player to set, and a room has one for each seat (`src/race.wac` is how those share a deal).
 //
-// **At 0 nothing here is used.** At any other level a piece is drawn by odds that depend on the board, so the seed
+// **Alone, at 0, nothing here is used**: the pieces are those of `Pieces`. At any other level a piece is drawn by odds that depend on the board, so the seed
 // alone no longer says what was dealt: a game played with luck is picked up, taken back and looked over by the pieces
 // in its record.
 //
@@ -120,4 +121,24 @@ export i32 dealBy(Pieces pieces, i32[] odds) {
     left -= odds[p];
   }
   return PIECE_COUNT - 1;
+}
+
+/** The odds of an even deal, for `firstOf`. */
+export i32[] evenOdds() { return i32[].filled(PIECE_COUNT, 1); }
+
+/**
+ * The piece that comes first in a race of `times` (`src/race.wac`) by `odds`: the least time divided by odds. Two
+ * fractions are compared by multiplying across, so nothing is rounded; the lower-numbered piece takes a tie.
+ */
+export i32 firstOf(i64[] times, i32[] odds) {
+  i32 best = 0;
+  for (i32 p = 1; p < times.len() && p < odds.len(); p++) {
+    if (times[p] * odds[best] as i64 < times[best] * odds[p] as i64) { best = p; }
+  }
+  return best;
+}
+
+/** The piece `times` deal on `b` to a player whose luck is `level`. */
+export i32 racePiece(i64[] times, Board b, f64 level, fn<f64[](Board[])> future) {
+  return firstOf(times, level == 0.0 ? evenOdds() : luckOdds(b, level, future));
 }

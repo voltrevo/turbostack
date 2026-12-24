@@ -23,8 +23,7 @@ import { judgeNet } from "./judgenet.wac";
 import { ZEN_NOTE, Zen } from "../src/zen.wac";
 import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { ENDLESS, GRADE_BOUNDS, NONE, bestOf, forecast, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
-import { recordedAiScore, recordedScore, ago, numberIn, shiftIn, pushLines, textIn, luckOf } from "./lines.wac";
-import { handicapShown, multiplierOf } from "./room.wac";
+import { recordedAiScore, recordedScore, ago, numberIn, shiftIn, pushLines, textIn, luckOf, handicapOf, handicapShown } from "./lines.wac";
 
 static i32 CELL = 24;
 static i32 THUMB = 6;
@@ -67,6 +66,7 @@ struct Side {
   bool model;
   /** What is said under the name: a place, a result. */
   string note;
+  /** What a match from before rooms had luck multiplied their score by; 1 in any other game. */
   f64 handicap;
   Vec<Step> steps;
   /** The board after the last move. */
@@ -513,6 +513,7 @@ export async i32 reviewMain(Page page, string style, string where) {
   }
   f64 serverNow = history.len() > 0 ? numberIn(history.get(0), "now") : 0.0;
   bool zenRace = false;
+  bool handicapped = false;
   if (kind == "g-") {
     Vec<string> rows = Vec.create();
     if (origin.isOk()) {
@@ -594,16 +595,16 @@ export async i32 reviewMain(Page page, string style, string where) {
         string called = textIn(who, "name");
         Side side = sideOfLog(called.len() > 0 ? called : "A player who has gone", numbersOf(rows.get(2 + 2 * i)), null);
         side.you = who.indexOf("\"you\":true") >= 0;
-        f64 x = numberIn(who, "x");
+        side.handicap = handicapOf(who);
         if (who.indexOf("\"raceScore\":") >= 0) {
           zenRace = true;
-          side.handicap = multiplierOf(whole(numberIn(who, "k")));
           side.score = recordedScore(who);
-        } else {
-          side.handicap = x > 0.0 ? x : 1.0;
         }
+        if (side.handicap != 1.0) { handicapped = true; }
+        f64 luck = luckOf(who, "luck");
         i32 place = whole(numberIn(who, "place"));
-        side.note = (place > 0 ? ordinal(place) : "") + (side.handicap != 1.0 ? " · " + handicapShown(side.handicap) : "");
+        side.note = (place > 0 ? ordinal(place) : "") + (side.handicap != 1.0 ? " · " + handicapShown(side.handicap) : "")
+                  + (luck != 0.0 ? " · " + luckSaid(luck, luck) : "");
         // A player who deleted their account has no moves here: their score is what the record says.
         if (side.steps.len() == 0) {
           side.score = recordedScore(who);
@@ -658,7 +659,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       otherTiles[i] = tile;
     }
   }
-  if (zenRace) { note.text(ZEN_NOTE + (kind == "m-" ? " Handicaps apply to the full score." : "") + " Negative scores count as zero in the race."); }
+  if (zenRace) { note.text(ZEN_NOTE + (handicapped ? " Handicaps apply to the full score." : "") + " Negative scores count as zero in the race."); }
   // A match's score is the board-adjusted one already.
   adjustedRow.attr("class", zenRace ? "hidden" : "");
   Zen zen = Zen.create();

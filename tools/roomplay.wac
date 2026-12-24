@@ -1,6 +1,6 @@
 // A scripted player for trying rooms out: the choices a model makes on a seed's pieces, one a line, for something
 // that speaks the room's protocol to send (`tools/roombots.mjs`). With the server's `ROOM_SEED` set to the same seed,
-// every room deals these pieces, so the choices are the model's play there.
+// every room deals these pieces to a player with no luck, so the choices are the model's play there.
 //
 //     wac run --allow-read tools/roomplay.wac <dual.weights> <seed> <slips per hundred> <pieces> <slip seed>
 //
@@ -12,6 +12,8 @@ import { Sys } from "std";
 import { Device, loadWeights } from "tensor";
 import { Board } from "../src/board.wac";
 import { Pieces, argmax } from "../src/game.wac";
+import { evenOdds, firstOf } from "../src/luck.wac";
+import { raceTimes, secretOf } from "../src/race.wac";
 import { finalScoresOf } from "../src/selfplay.wac";
 import { parseInt } from "../src/text.wac";
 import { ValueConfig, ValueNet } from "../src/value.wac";
@@ -26,7 +28,7 @@ export async i32 main(Sys sys) {
   ValueNet net = ValueNet.create(d, ValueConfig.dual());
   auto r = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
   if (r.isErr()) { sys.log(r.err()!); return 1; }
-  Pieces p = Pieces.seeded(parseInt(a[1]));
+  u8[] secret = secretOf(parseInt(a[1]));
   f64 slips = (parseInt(a[2]) as f64) / 100.0;
   i32 most = parseInt(a[3]);
   Pieces dice = Pieces.seeded(parseInt(a[4]));
@@ -34,7 +36,7 @@ export async i32 main(Sys sys) {
   string out = "";
   for (i32 n = 0; n < most && !b.finished && b.maxHeight() <= 15; n++) {
     b.linesMax = b.linesCleared + 130;
-    Board[] cs = b.choices(p.next());
+    Board[] cs = b.choices(firstOf(raceTimes(secret, n), evenOdds()));
     if (cs.len() == 0) { break; }
     i32 k = argmax(finalScoresOf(d, net, cs, 0));
     if (dice.uniform() < slips) { k = (dice.uniform() * (cs.len() as f64)).floor() as~ i32; }

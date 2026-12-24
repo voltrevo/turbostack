@@ -8,7 +8,7 @@ export struct RaceSide {
   f64 reached;
 
   RaceSide empty() { return RaceSide(0.0, 0.0); }
-  f64 counted(this) { return racePoints(this.signedScore, 1.0); }
+  f64 counted(this) { return racePoints(this.signedScore); }
   i32 shown(this) { return this.signedScore.round() as~ i32; }
 
   void placed(this, Zen zen, Board after, f64 ms) {
@@ -18,7 +18,7 @@ export struct RaceSide {
   }
 
   f64 lead(this, RaceSide other, f64 ms) {
-    return raceLead(ms, this.counted(), other.counted(), 1.0);
+    return raceLead(ms, this.counted(), other.counted());
   }
 
   /**

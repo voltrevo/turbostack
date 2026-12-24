@@ -58,8 +58,9 @@ import { Sys, Socket, TimedOut } from "std";
 import { Result, Vec, Map, hashString, stringEq } from "core";
 import { crypto.sha256 } from "wac";
 import { json.parse, json.JsonValue } from "wac";
-import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, NOTCHES, PLAYING, Seat, handicapText, notchOf, quoted } from "./match.wac";
+import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, PLAYING, Seat, quoted } from "./match.wac";
 import { luckFrom, luckNumber } from "../src/luck.wac";
+import { SECRET_BYTES, secretOf } from "../src/race.wac";
 import { BAD, MORE, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT, Parsed, Reader, closeFrame, frame, handshake, textFrame, validKey } from "./ws.wac";
 
 /** The largest request taken, head and body, and the largest move. */
@@ -1106,12 +1107,12 @@ async void merge(Sys sys, Config c, string from, string to, i64 now) {
 // or by the browser's account. A socket that asks to watch, or arrives after the start with no seat, only listens.
 //
 // What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"watch":0|1}`,
-// `{"t":"move","n":…,"choice":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
+// `{"t":"move","n":…,"choice":…,"piece":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
 // `{"t":"leave"}` from one with a seat. The room's host — its first seat whose player is connected — also sends
-// `{"t":"start"}`, `{"t":"handicap","seat":…,"k":…}` (a notch, `server/match.wac`), `{"t":"filter","percent":…}`, `{"t":"suggest","do":"apply"|"never"}` for the handicaps the
-// room suggests, and `{"t":"again"}` once a match is done, which sets the room gathering for its next: a new match
-// with a new record, the same seats, and whoever joins or leaves meanwhile. What it hears: `room` (everything, on arriving), `you` (its seat),
-// `roster`, `count`, `go`, `piece` (its own, two ahead), `placed`, `lead`, `won`, `done`, and `no` with a reason.
+// `{"t":"start"}`, `{"t":"luck","seat":…,"level":…}` (`src/luck.wac`), `{"t":"filter","percent":…}`, and
+// `{"t":"again"}` once a match is done, which sets the room gathering for its next: a new match with a new record, the
+// same seats, and whoever joins or leaves meanwhile. What it hears: `room` (everything, on arriving), `you` (its seat),
+// `roster`, `count`, `go`, `piece` and `times` (its own, `deal` in `server/match.wac`), `placed`, `lead`, `won`, `done`, and `no` with a reason.
 //
 // **Nobody is waited for.** A player whose connection drops keeps their seat and their board, and takes them back
 // whenever they return; the match goes on meanwhile, so being away costs what it costs in a race. A room nobody is
@@ -1138,11 +1139,10 @@ string normalRoom(string s) {
   return out.len() == 6 ? out : "";
 }
 
-/** A match's seed: random, and nobody's to know, unless the server was started with one to test by. */
-async i32 newSeed(Sys sys, Config c) {
-  if (c.roomSeed >= 0 as i64) { return c.roomSeed as~ i32; }
-  u8[] s = (await sys.random().bytes(4)).unwrap();
-  return ((s[0] as i32) << 24) | ((s[1] as i32) << 16) | ((s[2] as i32) << 8) | (s[3] as i32);
+/** What a match's deals come from: random, and nobody's to know, unless the server was started with a seed to test by. */
+async u8[] newSecret(Sys sys, Config c) {
+  if (c.roomSeed >= 0 as i64) { return secretOf(c.roomSeed as~ i32); }
+  return (await sys.random().bytes(SECRET_BYTES)).unwrap();
 }
 
 /** A new room, empty: its code. */
@@ -1156,9 +1156,9 @@ async string newRoom(Sys sys, Config c, i64 now) {
       code += LINK_LETTERS.slice(x, x + 1);
     }
   }
-  i32 seed = await newSeed(sys, c);
+  u8[] secret = await newSecret(sys, c);
   string id = await newId(sys);
-  c.rooms.set(code, Room(code, id, Match.create(seed), Vec.create(), now, false));
+  c.rooms.set(code, Room(code, id, Match.create(secret), Vec.create(), now, false));
   sys.stderr().write("room: made, \{c.rooms.len()} open\n".toBytes());
   return code;
 }
@@ -1358,14 +1358,13 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     tellAll(room, m.snapshot(now));
     return;
   }
-  // The rest is the first seat's to say: the handicaps, the filter, the suggestion of them, and the next match.
-  if (t == "handicap") {
+  // The rest is the first seat's to say: everyone's luck, the filter, and the next match.
+  if (t == "luck") {
     i64 seat = wholeOf(v.member("seat"));
     if (me.seat != m.host() || seat < 0 as i64 || seat >= m.seats.len() as i64) { return; }
-    // A notch may be below zero, which `wholeOf` would not have.
-    f64 notch = v.member("k")?.number() ?? 1.0e9;
-    if (notch != notch.floor() || notch < 0.0 - (NOTCHES as f64) || notch > (NOTCHES as f64)) { return; }
-    if (m.handicap(seat as~ i32, notch as~ i32)) { tellAll(room, m.snapshot(now)); }
+    // A level may be below zero, which `wholeOf` would not have; one not offered is refused by the match.
+    f64 level = v.member("level")?.number() ?? 1.0e9;
+    if (m.lucky(seat as~ i32, level)) { tellAll(room, m.snapshot(now)); }
     return;
   }
   if (t == "filter") {
@@ -1374,20 +1373,12 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     if (m.filtered(percent as~ i32)) { tellAll(room, m.snapshot(now)); }
     return;
   }
-  if (t == "suggest") {
-    if (me.seat != m.host() || m.state != LOBBY) { return; }
-    string what = v.member("do")?.text() ?? "";
-    if (what == "never") { m.quiet = true; }
-    if (what == "apply") { m.level(); }
-    tellAll(room, m.snapshot(now));
-    return;
-  }
   if (t == "again") {
     if (me.seat != m.host() || m.state != DONE) { return; }
-    i32 seed = await newSeed(sys, c);
+    u8[] secret = await newSecret(sys, c);
     string id = await newId(sys);
     // Asked again while those were awaited: the room has moved on already.
-    Match? next = room.game.again(seed);
+    Match? next = room.game.again(secret);
     if (next is null) { return; }
     room.game = next!;
     room.id = id;
@@ -1410,7 +1401,8 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     i64 n = wholeOf(v.member("n"));
     i64 choice = wholeOf(v.member("choice"));
     if (n < 1 as i64 || n > 1000000 as i64 || choice < 0 as i64 || choice > 1000 as i64) { return; }
-    string why = m.move(me.seat, n as~ i32, choice as~ i32, now);
+    i64 held = wholeOf(v.member("piece"));
+    string why = m.move(me.seat, n as~ i32, choice as~ i32, held < 7 as i64 ? held as~ i32 : 7, now);
     if (why.len() > 0) {
       tell(me, "{\"t\":\"no\",\"n\":\{n},\"why\":" + quoted(why) + "}");
     } else {
@@ -1560,8 +1552,8 @@ bool matchName(string s) {
 }
 
 /** A player's line in a match's record. The account comes first, so it is cut off what anyone is shown (`shown`). */
-string playerLine(string account, string name, bool gone, i64 place, i64 placedAt, i64 score, i64 cleared, i64 tetrises, i64 pieces, bool over, f64 handicap, string extra) {
-  return "{\"account\":\"\{account}\",\"name\":" + jsonString(name) + ",\"gone\":\{gone},\"place\":\{place},\"placedAt\":\{placedAt},\"x\":" + handicapText(handicap)
+string playerLine(string account, string name, bool gone, i64 place, i64 placedAt, i64 score, i64 cleared, i64 tetrises, i64 pieces, bool over, string extra) {
+  return "{\"account\":\"\{account}\",\"name\":" + jsonString(name) + ",\"gone\":\{gone},\"place\":\{place},\"placedAt\":\{placedAt}"
        + ",\"score\":\{score},\"lines\":\{cleared},\"tetrises\":\{tetrises},\"pieces\":\{pieces},\"over\":\{over}" + extra + "}";
 }
 
@@ -1576,10 +1568,13 @@ string accountIn(string line) {
   return p.isOk() ? (p.ok()!.member("account")?.text() ?? "") : "";
 }
 
-/** Keep raw points for training data. The recorded race result is signed and the
- * exact handicap notch reproduces the live score even when x was rounded. */
+/**
+ * What the race went by, beside the raw points kept for training: the score as shown, which can be negative, and the
+ * seat's luck. Matches from before rooms had luck have a handicap instead, a multiplier on the score, as `x` and then
+ * also its notch `k`.
+ */
 string raceFields(Seat s) {
-  return ",\"raceScore\":\{s.shown()},\"k\":\{notchOf(s.handicap)}";
+  return ",\"raceScore\":\{s.shown()},\"luck\":\{luckNumber(s.luck)}";
 }
 
 /** A finished match written down, and added to the history of every player in it who has an account. */
@@ -1590,7 +1585,7 @@ async void saveMatch(Sys sys, Config c, Match m, string id) {
   for (i32 i = 0; i < m.seats.len(); i++) {
     Seat s = m.seats.get(i);
     summary += playerLine(s.account, s.name, false, s.place as i64, s.placedAt, s.board.score as i64, s.board.linesCleared as i64,
-                          s.board.tetrises as i64, s.count() as i64, s.over, s.handicap, raceFields(s)) + "\n";
+                          s.board.tetrises as i64, s.count() as i64, s.over, raceFields(s)) + "\n";
     // Each move as its piece, which of the piece's placements, and when.
     string row = "";
     for (i32 k = 0; k < s.count(); k++) {
@@ -1618,7 +1613,7 @@ async void saveMatch(Sys sys, Config c, Match m, string id) {
     await sys.files().mkdir(player, true);
     await appended(sys, player + "/history.jsonl",
                    "{\"start\":\{m.startAt},\"seed\":0,\"end\":\{m.endAt},\"how\":\"room\",\"match\":\"\{name}\",\"place\":\{s.place},\"of\":\{m.seats.len()}"
-                   + ",\"x\":" + handicapText(s.handicap) + raceFields(s) + ",\"pieces\":\{s.count()},\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"tetrises\":\{s.board.tetrises}}\n");
+                   + "" + raceFields(s) + ",\"pieces\":\{s.count()},\"score\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"tetrises\":\{s.board.tetrises}}\n");
     await resized(sys, c, player);
   }
 }
@@ -1680,6 +1675,12 @@ async Response matchRecord(Sys sys, Config c, Request r) {
   return jsonResponse(200, "{\"match\":" + rows[0] + ",\"players\":[" + players + "]}", string[]());
 }
 
+/** An old match's multiplier as its record has it: to two places. */
+string hundredths(f64 x) {
+  i32 h = (x * 100.0).round() as~ i32;
+  return "\{h / 100}." + (h % 100 < 10 ? "0" : "") + "\{h % 100}";
+}
+
 /** An account's name and moves taken out of a match's record: its place and score stay, as a player who has gone. */
 async void scrub(Sys sys, Config c, string name, string account) {
   string path = c.dataDir + "/matches/" + name;
@@ -1695,10 +1696,14 @@ async void scrub(Sys sys, Config c, string name, string account) {
     auto p = parse(rows[i].toBytes());
     if (theirs && p.isOk()) {
       JsonValue v = p.ok()!;
-      string extra = v.member("raceScore") is null ? "" : ",\"raceScore\":\{(v.member("raceScore")?.number() ?? 0.0) as~ i32},\"k\":\{(v.member("k")?.number() ?? 0.0) as~ i32}";
+      string extra = "";
+      for (string key in ["x", "raceScore", "k", "luck"]) {
+        f64? held = v.member(key)?.number();
+        if (held is not null) { extra += ",\"\{key}\":" + (key == "x" ? hundredths(held!) : (key == "luck" ? luckNumber(held!) : "\{held!.round() as~ i32}")); }
+      }
       summary += playerLine("", "", true, wholeOf(v.member("place")), wholeOf(v.member("placedAt")), wholeOf(v.member("score")),
                             wholeOf(v.member("lines")), wholeOf(v.member("tetrises")), wholeOf(v.member("pieces")),
-                            v.member("over")?.boolean() ?? false, v.member("x")?.number() ?? 1.0, extra) + "\n";
+                            v.member("over")?.boolean() ?? false, extra) + "\n";
     } else {
       summary += rows[i] + "\n";
     }

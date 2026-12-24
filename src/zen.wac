@@ -81,12 +81,12 @@ export struct Zen {
 }
 
 /** Only comparisons use the floor. Keep the signed value for display and analysis. */
-export f64 racePoints(f64 adjusted, f64 handicap) {
-  return adjusted > 0.0 ? adjusted * handicap : 0.0;
+export f64 racePoints(f64 adjusted) {
+  return adjusted > 0.0 ? adjusted : 0.0;
 }
 
 /** Signed gap in milliseconds, using each player's nonnegative race points. */
-export f64 raceLead(f64 ms, f64 left, f64 right, f64 leaderHandicap) {
+export f64 raceLead(f64 ms, f64 left, f64 right) {
   f64 ahead = left > right ? left : right;
-  return ms * (left - right) / (ahead + 1200.0 * leaderHandicap);
+  return ms * (left - right) / (ahead + 1200.0);
 }

@@ -1,0 +1,44 @@
+// The deal of a room's match: one race among the seven pieces for each deal, the same race for everyone.
+//
+// **Each player's own odds hold, and players get the same piece as often as the odds let them.** Every deal gives each
+// piece a random time, exponentially distributed, and a player gets the piece whose time divided by that player's odds
+// is the least. Taken alone that is a draw by those odds exactly; taken together, two players whose odds are close
+// nearly always get the same piece, and two whose odds are equal always do. Drawing for each of them apart would share
+// a piece only by chance.
+//
+// **All of it is in whole numbers** (`firstOf` cross-multiplies), so the page and the referee cannot round apart.
+//
+// **A deal's times say nothing of the next.** They come from a hash of the match's secret and the deal's number, and the
+// secret is random and too long to be found by trying (`SECRET_BYTES`), since a page is told them (`server/match.wac`).
+
+import { math } from "core";
+import { crypto.sha256 } from "wac";
+import { PIECE_COUNT } from "./board.wac";
+
+/** What a time of 1 is as a whole number: the longest there can be is under 2^37, so one times any odds fits. */
+static f64 UNIT = 4294967296.0;
+
+/** How long a match's secret is. */
+export static i32 SECRET_BYTES = 32;
+
+/** A number as the four bytes a deal is hashed with. */
+u8[] four(i32 x) { return [((x >> 24) & 255) as~ u8, ((x >> 16) & 255) as~ u8, ((x >> 8) & 255) as~ u8, (x & 255) as~ u8]; }
+
+/** A secret anyone can guess, for tests and scripted players to be dealt the same pieces every time. */
+export u8[] secretOf(i32 seed) { return four(seed); }
+
+/** The seven pieces' times for deal `k`, from 0, of the match with this secret. */
+export i64[] raceTimes(u8[] secret, i32 k) {
+  u8[] from = u8[].filled(secret.len() + 4, 0 as u8);
+  from.copyFrom(secret, 0, 0, secret.len());
+  from.copyFrom(four(k), 0, secret.len(), 4);
+  u8[] h = sha256(from);
+  i64[] out = i64[].filled(PIECE_COUNT, 1 as i64);
+  for (i32 p = 0; p < PIECE_COUNT; p++) {
+    f64 x = 0.0;
+    for (i32 i = 0; i < 4; i++) { x = x * 256.0 + (h[4 * p + i] as i32) as f64; }
+    i64 t = (0.0 - math.log((x + 0.5) / UNIT) * UNIT).round() as~ i64;
+    if (t > 1 as i64) { out[p] = t; }
+  }
+  return out;
+}
