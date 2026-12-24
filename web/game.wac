@@ -4820,7 +4820,7 @@ export async i32 main(Page page) {
       i32 visiblePiece = paused || over ? -1 : piece;
       if (visiblePiece != pieceSaid) {
         pieceSaid = visiblePiece;
-        canvas.attr("aria-label", pieceSaid < 0 ? "Board" : "Board, " + pieceName(pieceSaid) + " to place");
+        canvas.attr("aria-label", pieceSaid < 0 ? "Board" : "Board, " + pieceName(pieceSaid) + " piece to place");
       }
       scoreDd.text(thousands(myScore));
       linesDd.text(aiLevel >= 0 || roomOn ? "\{board.linesCleared}" : "\{board.linesCleared}/130");
