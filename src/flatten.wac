@@ -5,8 +5,11 @@ import { Vec } from "core";
 import { Device, Variable } from "tensor";
 
 /** Variables for `loadWeights` to fill: the shapes of the judge's network, told `told` numbers, with `heads` outputs. */
-export Variable[] judgeParams(Device d, i32 told, i32 heads) {
-  i32[][] shapes = [[4, 3, 1, 16], [16], [1, 10, 16, 24], [24], [18, 1, 16, 16], [16], [592 + told, 64], [64], [64, 64], [64], [64, heads], [heads]];
+export Variable[] judgeParams(Device d, i32 told, i32 heads) { return paramsOf(d, told, 64, heads); }
+
+/** And with `hidden` hidden units: the pruner has 128, and 380 outputs. */
+export Variable[] paramsOf(Device d, i32 told, i32 hidden, i32 heads) {
+  i32[][] shapes = [[4, 3, 1, 16], [16], [1, 10, 16, 24], [24], [18, 1, 16, 16], [16], [592 + told, hidden], [hidden], [hidden, hidden], [hidden], [hidden, heads], [heads]];
   Variable[] p = Variable[].filled(shapes.len(), d.variable(d.zeros([1]), "x"));
   for (i32 k = 0; k < p.len(); k++) { p[k] = d.variable(d.zeros(shapes[k]), "\{k}"); }
   return p;
@@ -23,17 +26,18 @@ export f32[] flattened(Variable[] params) {
   part(out, p[3], 0, 24);
   part(out, p[4], 0, p[4].len());
   part(out, p[5], 0, 16);
-  i32 rows = 18 * 24 * 64;
-  i32 seen = rows + 10 * 16 * 64;
+  i32 hidden = p[7].len();
+  i32 rows = 18 * 24 * hidden;
+  i32 seen = rows + 10 * 16 * hidden;
   part(out, p[6], 0, rows);
-  for (i32 x = 9; x >= 0; x--) { part(out, p[6], rows + x * 16 * 64, 16 * 64); }
+  for (i32 x = 9; x >= 0; x--) { part(out, p[6], rows + x * 16 * hidden, 16 * hidden); }
   part(out, p[6], seen, p[6].len() - seen);
-  part(out, p[7], 0, 64);
+  part(out, p[7], 0, hidden);
   part(out, p[8], 0, p[8].len());
-  part(out, p[9], 0, 64);
+  part(out, p[9], 0, hidden);
   i32 heads = p[11].len();
   for (i32 h = 0; h < heads; h++) {
-    for (i32 k = 0; k < 64; k++) { out.push(p[10][k * heads + h]); }
+    for (i32 k = 0; k < hidden; k++) { out.push(p[10][k * heads + h]); }
     out.push(p[11][h]);
   }
   return out.toArray();

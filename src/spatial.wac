@@ -14,7 +14,6 @@ import { Board } from "./board.wac";
 static i32 FILTERS = 16;
 static i32 ROWS = 24;
 static i32 COLS = 16;
-static i32 HIDDEN = 64;
 static i32 WINDOWS = 4096;
 /** Inputs to the hidden units from the board. What is left follows. */
 static i32 SEEN = 592;
@@ -97,9 +96,22 @@ export f32[] unpacked(u8[] bytes) {
   return w;
 }
 
+/** What a network told the lines left hears for each number of them, and one. */
+f32[] linesTold() {
+  f32[] told = f32[].filled(131 * 4, 1.0);
+  for (i32 n = 0; n <= 130; n++) {
+    // As `ValueNet.extras` has them, and one.
+    told[n * 4] = (n as~ f32) / 130.0;
+    told[n * 4 + 1] = ((n < 10 ? n : 10) as~ f32) / 10.0;
+    told[n * 4 + 2] = n <= 4 ? 1.0 : 0.0;
+  }
+  return told;
+}
+
 export struct SpatialNet {
   f32[] weights;
   f32 leak;
+  i32 hidden;
   /** Whether it is told the pieces left, not the lines. */
   bool byPieces;
   /** Where the residual layer's weights begin, and the outputs', each with its bias after it. */
@@ -131,23 +143,17 @@ export struct SpatialNet {
       told[n * 16 + 14] = ((n as f64) / (MOST_LEFT as f64)) as~ f32;
       told[n * 16 + 15] = 1.0;
     }
-    return SpatialNet.made(w, 0.05, true, told, 16, 0);
+    return SpatialNet.made(w, 64, 0.05, true, told, 16, 0);
   }
 
   /** The `dual` network, told the lines left, from its weights (`flattened`). */
-  SpatialNet dual(f32[] w) {
-    f32[] told = f32[].filled(131 * 4, 1.0);
-    for (i32 n = 0; n <= 130; n++) {
-      // As `ValueNet.extras` has them, and one.
-      told[n * 4] = (n as~ f32) / 130.0;
-      told[n * 4 + 1] = ((n < 10 ? n : 10) as~ f32) / 10.0;
-      told[n * 4 + 2] = n <= 4 ? 1.0 : 0.0;
-    }
-    return SpatialNet.made(w, 0.01, false, told, 4, 1);
-  }
+  SpatialNet dual(f32[] w) { return SpatialNet.made(w, 64, 0.01, false, linesTold(), 4, 1); }
+
+  /** The network that says which landings are worth valuing (`src/pruner.wac`), told the lines left. */
+  SpatialNet pruner(f32[] w) { return SpatialNet.made(w, 128, 0.0, false, linesTold(), 4, 0); }
 
   /** From the weights `w`, and in `told` the `each` inputs for every number that can be left. */
-  SpatialNet made(f32[] w, f32 leak, bool byPieces, f32[] told, i32 each, i32 deeper) {
+  SpatialNet made(f32[] w, i32 hidden, f32 leak, bool byPieces, f32[] told, i32 each, i32 deeper) {
     f32[] filtered = f32[].filled(WINDOWS * FILTERS, 0.0);
     for (i32 p = 0; p < WINDOWS; p++) {
       for (i32 k = 0; k < FILTERS; k++) {
@@ -169,40 +175,54 @@ export struct SpatialNet {
       }
     }
     i32 most = told.len() / each;
-    f32[] clocks = f32[].filled(most * HIDDEN, 0.0);
-    for (i32 n = 0; n < most; n++) { addProduct(told, n * each, each, w, DENSE_AT + SEEN * HIDDEN, HIDDEN, clocks, n * HIDDEN); }
-    i32 residualAt = DENSE_AT + (SEEN + each) * HIDDEN;
-    return SpatialNet(w, leak, byPieces, residualAt, residualAt + (HIDDEN + 1) * HIDDEN, deeper, rows, cols, i64[].filled(18 * KEPT, 0), f32[].filled(18 * KEPT * HIDDEN, 0.0),
-                      i64[].filled(10 * KEPT, 0), f32[].filled(10 * KEPT * HIDDEN, 0.0), clocks);
+    f32[] clocks = f32[].filled(most * hidden, 0.0);
+    for (i32 n = 0; n < most; n++) { addProduct(told, n * each, each, w, DENSE_AT + SEEN * hidden, hidden, clocks, n * hidden); }
+    i32 residualAt = DENSE_AT + (SEEN + each) * hidden;
+    return SpatialNet(w, leak, hidden, byPieces, residualAt, residualAt + (hidden + 1) * hidden, deeper, rows, cols, i64[].filled(18 * KEPT, 0), f32[].filled(18 * KEPT * hidden, 0.0),
+                      i64[].filled(10 * KEPT, 0), f32[].filled(10 * KEPT * hidden, 0.0), clocks);
   }
 
   /** The points still to come on `b` with `left` pieces or lines to go, whichever it is told, by output `head`. */
   f64 value(this, Board b, i32 left, i32 head) {
     if (b.finished || left <= 0) { return 0.0; }
+    return (this.output(this.summary(b, left), head) as f64) * 1000.0;
+  }
+
+  /** What the last hidden layer makes of `b`, from which each output is worked out (`output`). */
+  f32[] summary(this, Board b, i32 left) {
     f32[] w = this.weights;
+    i32 hidden = this.hidden;
     // Each row with its walls, and the floor.
     i32[] line = i32[].filled(21, 4095);
     for (i32 y = 0; y < 20; y++) { line[y] = 2049 | (b.rows[y] << 1); }
-    f32[] h = f32[].filled(HIDDEN, 0.0);
-    h.copyFrom(this.clocks, (left < this.clocks.len() / HIDDEN ? left : this.clocks.len() / HIDDEN - 1) * HIDDEN, 0, HIDDEN);
+    f32[] h = f32[].filled(hidden, 0.0);
+    h.copyFrom(this.clocks, (left < this.clocks.len() / hidden ? left : this.clocks.len() / hidden - 1) * hidden, 0, hidden);
     f32[] sums = this.rowSums;
     for (i32 y = 0; y < 18; y++) {
       i32 at = this.rowAt(line, y);
-      for (i32 j = 0; j < HIDDEN; j++) { h[j] += sums[at + j]; }
+      for (i32 j = 0; j < hidden; j++) { h[j] += sums[at + j]; }
     }
     sums = this.colSums;
     for (i32 x = 0; x < 10; x++) {
       i32 at = this.colAt(b, line, x);
-      for (i32 j = 0; j < HIDDEN; j++) { h[j] += sums[at + j]; }
+      for (i32 j = 0; j < hidden; j++) { h[j] += sums[at + j]; }
     }
-    f32[] more = f32[].filled(HIDDEN, 0.0);
-    more.copyFrom(w, this.residualAt + HIDDEN * HIDDEN, 0, HIDDEN);
-    for (i32 j = 0; j < HIDDEN; j++) { h[j] = act(h[j], this.leak); }
-    addProduct(h, 0, HIDDEN, w, this.residualAt, HIDDEN, more, 0);
-    i32 out = this.outAt + head * (HIDDEN + 1);
-    f32 v = w[out + HIDDEN];
-    for (i32 j = 0; j < HIDDEN; j++) { v += (h[j] + act(more[j], this.leak)) * w[out + j]; }
-    return (v as f64) * 1000.0;
+    f32[] more = f32[].filled(hidden, 0.0);
+    more.copyFrom(w, this.residualAt + hidden * hidden, 0, hidden);
+    for (i32 j = 0; j < hidden; j++) { h[j] = act(h[j], this.leak); }
+    addProduct(h, 0, hidden, w, this.residualAt, hidden, more, 0);
+    for (i32 j = 0; j < hidden; j++) { h[j] += act(more[j], this.leak); }
+    return h;
+  }
+
+  /** Output `head`, in the network's own units, from the `summary` of a board. */
+  f32 output(this, f32[] summary, i32 head) {
+    f32[] w = this.weights;
+    i32 hidden = this.hidden;
+    i32 out = this.outAt + head * (hidden + 1);
+    f32 v = w[out + hidden];
+    for (i32 j = 0; j < hidden; j++) { v += summary[j] * w[out + j]; }
+    return v;
   }
 
   /** Each board's score so far and the points still to come in a game in lines, for greedy play. */
@@ -224,7 +244,7 @@ export struct SpatialNet {
   i32 rowAt(this, i32[] line, i32 y) {
     i64 key = ((line[y] as i64) << 36) | ((line[y + 1] as i64) << 24) | ((line[y + 2] as i64) << 12) | (line[y + 3] as i64);
     i32 place = y * KEPT + placeOf(key);
-    i32 at = place * HIDDEN;
+    i32 at = place * this.hidden;
     if (this.rowKeys[place] == key) { return at; }
     f32[] z = f32[].filled(ROWS, 0.0);
     z.copyFrom(this.weights, ROW_AT + 10 * FILTERS * ROWS, 0, ROWS);
@@ -234,7 +254,7 @@ export struct SpatialNet {
       for (i32 j = 0; j < ROWS; j++) { z[j] += share[s + j]; }
     }
     for (i32 j = 0; j < ROWS; j++) { z[j] = act(z[j], this.leak); }
-    this.keep(z, ROWS, DENSE_AT + y * ROWS * HIDDEN, this.rowSums, at);
+    this.keep(z, ROWS, DENSE_AT + y * ROWS * this.hidden, this.rowSums, at);
     this.rowKeys[place] = key;
     return at;
   }
@@ -244,7 +264,7 @@ export struct SpatialNet {
     i64 wall = 0xfffff;
     i64 key = ((1 as i64) << 60) | ((x < 9 ? b.cols[8 - x] as i64 : wall) << 40) | ((b.cols[9 - x] as i64) << 20) | (x > 0 ? b.cols[10 - x] as i64 : wall);
     i32 place = x * KEPT + placeOf(key);
-    i32 at = place * HIDDEN;
+    i32 at = place * this.hidden;
     if (this.colKeys[place] == key) { return at; }
     f32[] z = f32[].filled(COLS, 0.0);
     z.copyFrom(this.weights, COL_AT + 18 * FILTERS * COLS, 0, COLS);
@@ -254,14 +274,14 @@ export struct SpatialNet {
       for (i32 j = 0; j < COLS; j++) { z[j] += share[s + j]; }
     }
     for (i32 j = 0; j < COLS; j++) { z[j] = act(z[j], this.leak); }
-    this.keep(z, COLS, DENSE_AT + (18 * ROWS + x * COLS) * HIDDEN, this.colSums, at);
+    this.keep(z, COLS, DENSE_AT + (18 * ROWS + x * COLS) * this.hidden, this.colSums, at);
     this.colKeys[place] = key;
     return at;
   }
 
   void keep(this, f32[] z, i32 n, i32 w0, f32[] sums, i32 at) {
-    for (i32 j = 0; j < HIDDEN; j++) { sums[at + j] = 0.0; }
-    addProduct(z, 0, n, this.weights, w0, HIDDEN, sums, at);
+    for (i32 j = 0; j < this.hidden; j++) { sums[at + j] = 0.0; }
+    addProduct(z, 0, n, this.weights, w0, this.hidden, sums, at);
   }
 }
 
