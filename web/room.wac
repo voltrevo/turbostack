@@ -151,8 +151,6 @@ export struct RoomView {
   /** How many matches the room has finished, and the seat that starts them and sets everyone's luck and the filter. */
   i32 game;
   i32 host;
-  /** The luck the room suggests to even things up, a level a seat, or none. */
-  f64[] suggest;
   /** The percentage of bad moves filtered out for everyone here (`web/reach.wac`), 0 for none. */
   i32 filter;
 
@@ -169,7 +167,7 @@ export struct RoomView {
   RoomView watching() { return RoomView.scoredBy(null); }
 
   RoomView scoredBy(Ahead? ahead) {
-    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, f64[](), 0, ahead);
+    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, ahead);
   }
 
   /** The match's clock at the page's time `now`. */
@@ -265,9 +263,6 @@ export struct RoomView {
       this.game = intOf(v.member("game"), 0);
       this.host = intOf(v.member("host"), 0);
       this.filter = filterFrom(intOf(v.member("filter"), 0));
-      auto suggested = v.member("suggest")?.array();
-      this.suggest = f64[].filled(suggested is null ? 0 : suggested!.len(), 0.0);
-      for (i32 i = 0; i < this.suggest.len(); i++) { this.suggest[i] = luckFrom(suggested!.get(i).number() ?? 0.0); }
       this.leader = intOf(v.member("leader"), -1);
       this.leadSince = v.member("since")?.number() ?? 0.0;
       this.ms0 = v.member("ms")?.number() ?? 0.0;

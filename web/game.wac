@@ -968,10 +968,6 @@ static string STYLE = """
   .roomwho .seatluck span { min-width: 3em; text-align: right; font-weight: 600; flex: none; }
   .roomwho .seatluck input { flex: 1 1 auto; min-width: 60px; max-width: 220px; accent-color: var(--accent); }
   .roomwho .seatluck button { flex: none; touch-action: manipulation; min-height: 30px; min-width: 30px; padding: 0; border-radius: 8px; font-weight: 700; }
-  .roomsuggest { margin: 0 0 12px; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; }
-  .roomsuggest.hidden { display: none; }
-  .roomsuggest p { margin: 0 0 8px; font-size: .9rem; }
-  .roomsuggest .introbuttons { flex-wrap: wrap; }
   .endcard button.linklike { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin-bottom: 8px; padding: 10px; border-radius: 12px;
                              border: 1px solid rgba(250, 243, 223, .45); color: #faf3df; text-align: center; text-decoration: none; font-weight: 700; }
   button.linklike { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
@@ -2159,19 +2155,6 @@ export async i32 main(Page page) {
   roomFilterPick.attr("aria-label", "Filter bad moves for everyone");
   offerFilters(roomFilterPick);
   Element roomFilterSaid = roomFilter.append("b");
-  // The luck the room suggests, to whoever sets it: taken, put off until the next match, or never asked again.
-  Element roomSuggest = roomAskCard.append("div");
-  roomSuggest.attr("class", "roomsuggest hidden");
-  Element roomSuggestSaid = roomSuggest.append("p");
-  Element roomSuggestRow = roomSuggest.append("div");
-  roomSuggestRow.attr("class", "introbuttons");
-  Element suggestUse = roomSuggestRow.append("button");
-  suggestUse.attr("class", "primary");
-  suggestUse.text("Use this luck");
-  Element suggestNotNow = roomSuggestRow.append("button");
-  suggestNotNow.text("Not now");
-  Element suggestNever = roomSuggestRow.append("button");
-  suggestNever.text("Don't suggest again in this room");
   Element roomInvite = roomAskCard.append("p");
   roomInvite.attr("class", "note hidden");
   Element roomButtons = roomAskCard.append("div");
@@ -2765,9 +2748,6 @@ export async i32 main(Page page) {
     showView(0);
   });
   endNew.on("click", Listen.none(), (ElementEvent e) => { endAsked = true; });
-  suggestUse.on("click", Listen.none(), (ElementEvent e) => { suggestAsked = "apply"; });
-  suggestNotNow.on("click", Listen.none(), (ElementEvent e) => { suggestAsked = "later"; });
-  suggestNever.on("click", Listen.none(), (ElementEvent e) => { suggestAsked = "never"; });
   roomNameInput.on("input", Listen.none(), (ElementEvent e) => { roomName = roomNameOf(e.value); });
   roomCodeInput.on("input", Listen.none(), (ElementEvent e) => { roomCodeTyped = e.value; });
   roomGo.on("click", Listen.none(), (ElementEvent e) => { page.resumeAudio(); roomGoAsked = true; });
@@ -3030,11 +3010,7 @@ export async i32 main(Page page) {
   string aiFinish = "";
   // Whether the room has said which seat is this page's, or that none is, since its socket opened.
   bool roomSeated = false;
-  // What the room's host has asked of it: a seat's luck, its filter, an answer to the luck it suggests ("apply", "never",
-  // or "later", which only puts the suggestion away until the next match), and the end card's button.
-  string suggestAsked = "";
-  bool suggestLater = false;
-  string suggestShown = "";
+  // What the room's host has asked of it: a seat's luck, its filter, and the end card's button.
   i32 luckSeat = -1;
   f64 seatLuck = 0.0;
   f64 luckSent = 0.0;
@@ -3101,14 +3077,6 @@ export async i32 main(Page page) {
         roomSock[0].send("{\"t\":\"filter\",\"percent\":\{roomFilterTo}}");
       }
       roomFilterTo = -1;
-    }
-    if (suggestAsked.len() > 0) {
-      if (suggestAsked == "later") {
-        suggestLater = true;
-      } else if (roomOn && roomSock.len() > 0 && room.state == LOBBY && room.you == room.host) {
-        roomSock[0].send("{\"t\":\"suggest\",\"do\":\"\{suggestAsked}\"}");
-      }
-      suggestAsked = "";
     }
     if (loadLatest && origin.isOk()) {
       loadLatest = false;
@@ -3278,8 +3246,7 @@ export async i32 main(Page page) {
       } else if (event == "room") {
         roomAdopt = true;
       } else if (event == "again") {
-        // The room gathers for its next match: the last game is cleared away, and its suggestion may be made again.
-        suggestLater = false;
+        // The room gathers for its next match: the last game is cleared away.
         fresh = true;
         seed = 0;
         roomAdopt = false;
@@ -4120,16 +4087,6 @@ export async i32 main(Page page) {
           roomGo.text(here >= 2 ? "Start the match" : "Waiting for a second player");
           roomGo.attr("class", hosting ? (here >= 2 ? "primary" : "primary waiting") : "hidden");
         }
-      }
-      // The luck it suggests changes as the host sets luck, so it isn't in what draws the screen again either.
-      string suggest = "";
-      if (hosting && !suggestLater && room.suggest.len() == room.seats.len()) {
-        for (i32 x = 0; x < room.suggest.len(); x++) { suggest += (x > 0 ? " · " : "") + nameOf(room.seats.get(x)) + " " + luckText(room.suggest[x]); }
-      }
-      if (suggest != suggestShown) {
-        suggestShown = suggest;
-        roomSuggest.attr("class", suggest.len() > 0 ? "roomsuggest" : "roomsuggest hidden");
-        roomSuggestSaid.text("Going by everyone's pace here so far, this luck should make the next match closer: " + suggest + ".");
       }
       // What the room says goes, once it has had time to answer what was last asked.
       if (hosting && luckSeat < 0 && page.now() - luckSent > 1500.0) {

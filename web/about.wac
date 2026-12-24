@@ -240,11 +240,6 @@ Node aboutArticle() {
           the scores and the race are left plain. Every deal draws once for the whole room, so players with no luck all
           get the same pieces, and a player with luck gets the same piece as they do as often as their odds allow.
           Everyone in the room sees each player's luck, and it stays for the next match until it is changed.</p>
-        <p>After three matches the room offers whoever started it the luck that should bring everyone's median pace
-          together, pace being points a second up to the moment first place was decided. It slows the fastest as much as
-          it helps the slowest, and it goes by games played by networks, not people, so take it as a first guess.
-          Nothing changes unless they take the offer. While a room is open the server remembers each player's pace in
-          each of its matches for that; it is forgotten when they give up their seat, or when the room closes.</p>
         <p>In a room the others see the name you give there, your board and your score as you play, and so does anyone
           with the room's link, who can watch without playing. You can play without an account, and then the server
           keeps nothing of the match for you. With one, the match joins <em>Your games</em>: the server keeps one

@@ -16,11 +16,6 @@
 // rest share a piece with them as often as their odds let them. **A room plays match after match** (`again`): the seats
 // and their luck carry over, and between matches players come and go as before the first.
 //
-// **What it remembers is each player's pace** in each match they played: their points a second up to the moment
-// first place was decided, which is as long as everyone had, less what their luck gave them. From those, once players
-// have played `SUGGEST_AFTER` matches, it works out the luck that should even them up (`suggestion`, `src/even.wac`),
-// and offers it until the host takes it (`level`) or asks not to hear of it again (`quiet`).
-//
 // **A filter on bad moves is the whole room's** (`src/filter.wac`), set by the host before a match and kept for the next.
 // It is only passed on: each page works out what its player can reach (`web/reach.wac`), which takes the judge's
 // network, and a move the filter would have hidden is still a legal one. Ignoring it gains nothing but worse moves.
@@ -39,7 +34,6 @@
 import { Ahead, raceLead, racePoints, aheadAlone } from "../src/ahead.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
-import { evening, plainPace } from "../src/even.wac";
 import { filterFrom } from "../src/filter.wac";
 import { luckFrom, luckNumber, racePiece } from "../src/luck.wac";
 import { raceTimes } from "../src/race.wac";
@@ -51,8 +45,6 @@ export static f64 HOLD_MS = 10000.0;
 export static i64 COUNT_MS = 3000 as i64;
 /** The most players in a room. */
 export static i32 MAX_SEATS = 8;
-/** How many matches a player must have played here before the room suggests luck for them. */
-export static i32 SUGGEST_AFTER = 3;
 
 export static i32 LOBBY = 0;
 export static i32 COUNTING = 1;
@@ -130,20 +122,15 @@ export struct Match {
   i32 placed;
   /** What everyone should hear, a line of JSON each, until the server takes them. */
   Vec<string> out;
-  /** How many matches the room has finished, and each player's pace in each: whose (a seat's token) and what. */
+  /** How many matches the room has finished. */
   i32 games;
-  Vec<string> paceOf;
-  Vec<f64> paces;
-  /** Whether the room has been asked not to suggest luck again. */
-  bool quiet;
   /** The percentage of bad moves every player here has filtered out; 0 for none. */
   i32 filter;
   /** What scores are worked out by, once there is a match: set before then by a server that shares one among its rooms. */
   Ahead? ahead;
 
   Match create(u8[] secret) {
-    return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                 0, Vec.create(), Vec.create(), false, 0, null);
+    return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(), 0, 0, null);
   }
 
   /**
@@ -153,7 +140,7 @@ export struct Match {
   Match? again(this, u8[] secret) {
     if (this.state != DONE) { return null; }
     Match next = Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.paceOf, this.paces, this.quiet, this.filter, this.ahead);
+                       this.games, this.filter, this.ahead);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
       next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0, Vec.create()));
@@ -175,61 +162,6 @@ export struct Match {
     if (this.state != LOBBY || seat < 0 || seat >= this.seats.len() || level != luckFrom(level)) { return false; }
     Seat s = this.seats.get(seat);
     s.luck = level;
-    return true;
-  }
-
-  /** The paces kept here of the player holding `token`, lowest first. */
-  f64[] pacesOf(this, string token) {
-    Vec<f64> mine = Vec.create();
-    for (i32 i = 0; i < this.paceOf.len(); i++) {
-      if (this.paceOf.get(i) != token) { continue; }
-      i32 at = mine.len();
-      mine.push(this.paces.get(i));
-      while (at > 0 && mine.get(at - 1) > this.paces.get(i)) {
-        mine.set(at, mine.get(at - 1));
-        at--;
-      }
-      mine.set(at, this.paces.get(i));
-    }
-    return mine.toArray();
-  }
-
-  /**
-   * The luck that should even up the room, a level a seat, going by each player's median pace (`evening`). Anyone who
-   * has not played `SUGGEST_AFTER` matches here keeps the luck they have. Empty when fewer than two have, when the
-   * room has asked not to be told, or when it is what they all have already.
-   */
-  f64[] suggestion(this) {
-    if (this.quiet || this.state != LOBBY) { return f64[](); }
-    Vec<i32> known = Vec.create();
-    Vec<f64> medians = Vec.create();
-    for (i32 i = 0; i < this.seats.len(); i++) {
-      f64[] mine = this.pacesOf(this.seats.get(i).token);
-      i32 n = mine.len();
-      if (n < SUGGEST_AFTER) { continue; }
-      known.push(i);
-      medians.push(n % 2 == 1 ? mine[n / 2] : (mine[n / 2 - 1] + mine[n / 2]) / 2.0);
-    }
-    if (known.len() < 2) { return f64[](); }
-    f64[] to = evening(medians.toArray());
-    f64[] out = f64[].filled(this.seats.len(), 0.0);
-    for (i32 i = 0; i < out.len(); i++) { out[i] = this.seats.get(i).luck; }
-    bool differs = false;
-    for (i32 k = 0; k < to.len(); k++) {
-      if (to[k] != out[known.get(k)]) { differs = true; }
-      out[known.get(k)] = to[k];
-    }
-    return differs ? out : f64[]();
-  }
-
-  /** The suggestion taken: every seat given the luck it names. */
-  bool level(this) {
-    f64[] to = this.suggestion();
-    if (to.len() == 0) { return false; }
-    for (i32 i = 0; i < to.len(); i++) {
-      Seat s = this.seats.get(i);
-      s.luck = to[i];
-    }
     return true;
   }
 
@@ -262,22 +194,12 @@ export struct Match {
     return this.seats.len() - 1;
   }
 
-  /** A seat given up before the match starts: those after it move down one, and its player's paces are forgotten. */
+  /** A seat given up before the match starts: those after it move down one. */
   void leave(this, i32 seat) {
     if (this.state != LOBBY || seat < 0 || seat >= this.seats.len()) { return; }
     Vec<Seat> kept = Vec.create();
     for (i32 i = 0; i < this.seats.len(); i++) { if (i != seat) { kept.push(this.seats.get(i)); } }
-    string gone = this.seats.get(seat).token;
     this.seats = kept;
-    Vec<string> whose = Vec.create();
-    Vec<f64> paces = Vec.create();
-    for (i32 i = 0; i < this.paceOf.len(); i++) {
-      if (this.paceOf.get(i) == gone) { continue; }
-      whose.push(this.paceOf.get(i));
-      paces.push(this.paces.get(i));
-    }
-    this.paceOf = whose;
-    this.paces = paces;
   }
 
   /** Start pressed: the count in begins, if there are two to play. */
@@ -429,15 +351,7 @@ export struct Match {
   void award(this, i32 seat, i64 at) {
     Seat s = this.seats.get(seat);
     this.placed++;
-    // First place decided: everyone has played this long, so this is where each player's pace is taken.
-    if (this.placed == 1 && at > 0 as i64) {
-      this.games++;
-      for (i32 i = 0; i < this.seats.len(); i++) {
-        Seat each = this.seats.get(i);
-        this.paceOf.push(each.token);
-        this.paces.push(plainPace(each.adjusted() * 1000.0 / (at as~ f64), each.luck));
-      }
-    }
+    if (this.placed == 1 && at > 0 as i64) { this.games++; }
     s.place = this.placed;
     s.placedAt = at;
     this.out.push("{\"t\":\"won\",\"seat\":\{seat},\"place\":\{s.place},\"ms\":\{at}}");
@@ -506,9 +420,9 @@ export struct Match {
 
   /**
    * The whole room as one line, for someone arriving or coming back: its state, the match's clock, who holds a lead,
-   * how many matches the room has finished, its filter, the luck it suggests (none, or a level a seat), and every seat
-   * with its luck and its moves so far, each as piece, grid, row, column and time, from which its board is replayed, and
-   * the score after each.
+   * how many matches the room has finished, its filter, and every seat with its luck and its moves so far, each as piece,
+   * grid, row,
+   * column and time, from which its board is replayed, and the score after each.
    */
   string snapshot(this, i64 now) {
     string seats = "";
@@ -525,11 +439,9 @@ export struct Match {
              + ",\"luck\":\{luckNumber(s.luck)}"
              + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"moves\":[" + moves + "],\"scores\":[" + scores + "]}";
     }
-    string suggested = "";
-    for (f64 level in this.suggestion()) { suggested += (suggested.len() > 0 ? "," : "") + luckNumber(level); }
     i64 until = this.state == COUNTING && this.startAt > now ? this.startAt - now : 0 as i64;
     return "{\"t\":\"room\",\"state\":\{this.state},\"in\":\{until},\"ms\":\{this.state >= PLAYING ? this.ms(this.state == DONE ? this.endAt : now) : 0 as i64}"
-         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"filter\":\{this.filter},\"suggest\":[" + suggested + "],\"seats\":[" + seats + "]}";
+         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"filter\":\{this.filter},\"seats\":[" + seats + "]}";
   }
 
   /** Who is in the room and whether they are connected, for when only that has changed. */
