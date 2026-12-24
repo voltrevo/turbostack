@@ -3,7 +3,7 @@
 import { math } from "core";
 import { Check } from "./check.wac";
 import { Board, Placement } from "../src/board.wac";
-import { evening, plainPace } from "../src/even.wac";
+import { EVEN_MOST, evening, plainPace } from "../src/even.wac";
 import { evenOdds, firstOf } from "../src/luck.wac";
 import { raceTimes, secretOf } from "../src/race.wac";
 import { RoomView } from "../web/room.wac";
@@ -307,15 +307,15 @@ export string test_luck_that_evens_paces() {
   t.ok(two[0] == -1.0 && two[1] == 1.0, "two levels apart: \{two[0]}, \{two[1]}");
   t.ok(evening([1.0, 1.05])[0] == 0.0, "too close for half a step");
   f64[] far = evening([1.0, 100.0]);
-  t.ok(far[0] == 2.0 && far[1] == -2.0, "no more than the most, however far apart");
+  t.ok(far[0] == EVEN_MOST && far[1] == 0.0 - EVEN_MOST, "no more than the most, however far apart");
   f64[] three = evening([1.0, math.exp(0.375), math.exp(0.125)]);
   t.ok(three[0] == 1.5 && three[1] == -1.5 && three[2] == 0.5, "between them by its own pace: \{three[2]}");
   f64[] none = evening([-3.0, 5.0]);
-  t.ok(none[0] == 2.0 && none[1] == -2.0, "one at or below zero");
+  t.ok(none[0] == EVEN_MOST && none[1] == 0.0 - EVEN_MOST, "one at or below zero");
   f64[] flat = evening([-3.0, 0.0, -1.0]);
   t.ok(flat[0] == 0.0 && flat[1] == 0.0 && flat[2] == 0.0, "nobody above it");
   f64[] mixed = evening([math.exp(0.25), 0.0, 1.0, -8.0]);
-  t.ok(mixed[0] == -2.0 && mixed[1] == 2.0 && mixed[2] == 0.0 && mixed[3] == 2.0, "some at or below it: \{mixed[0]}, \{mixed[2]}");
+  t.ok(mixed[0] == 0.0 - EVEN_MOST && mixed[1] == EVEN_MOST && mixed[2] == 2.0 - EVEN_MOST && mixed[3] == EVEN_MOST, "some at or below it: \{mixed[0]}, \{mixed[2]}");
   f64 plain = plainPace(math.exp(0.25), 2.0);
   t.ok(plain > 0.999999 && plain < 1.000001 && plainPace(-4.0, 2.0) == -4.0, "what luck gave is taken off first");
   return t.report();
