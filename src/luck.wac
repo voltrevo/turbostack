@@ -45,15 +45,15 @@ export string luckText(f64 level) {
   return level > 0.0 ? "+" + digits(level) : (level < 0.0 ? "−" + digits(0.0 - level) : "0");
 }
 
-/**
- * How rare a level's luck is, in words. A level counts standard deviations of the luck of an even deal, so the share of
- * ordinary games at least as lucky is the normal curve's tail: 31%, 16%, 6.7% and 2.3% at the half steps up to 2.
- */
-export string luckRarity(f64 level) {
+/** What a level's pieces are like, in words, each half step further from an even deal than the last. */
+export string luckKind(f64 level) {
   f64 far = level < 0.0 ? 0.0 - level : level;
   if (far == 0.0) { return "Even deal"; }
-  i32 games = far < 0.75 ? 3 : (far < 1.25 ? 6 : (far < 1.75 ? 15 : 40));
-  return (level > 0.0 ? "As lucky" : "As unlucky") + " as 1 game in \{games}";
+  bool kind = level > 0.0;
+  if (far < 0.75) { return kind ? "Slightly kind pieces" : "Slightly cruel pieces"; }
+  if (far < 1.25) { return kind ? "Kind pieces" : "Cruel pieces"; }
+  if (far < 1.75) { return kind ? "Kinder pieces" : "Crueller pieces"; }
+  return kind ? "Very kind pieces" : "Very cruel pieces";
 }
 
 /** The luck of a game whose levels ran from `low` to `high`, in words; "" for one that had none. */
