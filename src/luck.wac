@@ -1,5 +1,5 @@
-// Luck: how kind a deal is, from `0 - LUCK_MOST` to `LUCK_MOST`, 0 being the even deal. A game played alone has one for
-// its player to set, and a room has one for each seat (`src/race.wac` is how those share a deal).
+// Luck: how kind a deal is, above 0 for a kind one and below for a cruel one, 0 being the even deal. A slider goes
+// `LUCK_MOST` either way, and its buttons on past that. A game played alone has one for its player to set, and a room has one for each seat (`src/race.wac` is how those share a deal).
 //
 // **Alone, at 0, nothing here is used**: the pieces are those of `Pieces`. At any other level a piece is drawn by odds that depend on the board, so the seed
 // alone no longer says what was dealt: a game played with luck is picked up, taken back and looked over by the pieces
@@ -14,22 +14,29 @@ import { math } from "core";
 import { Pieces } from "./game.wac";
 import { Board, PIECE_COUNT } from "./board.wac";
 
-/** The levels offered go by halves, up to `LUCK_MOST` either way: a half is exact, as a number and in a record. */
+/** Levels go by halves: a half is exact, as a number and in a record. A slider has those up to `LUCK_MOST` either way. */
 export static f64 LUCK_MOST = 2.0;
 export static f64 LUCK_STEP = 0.5;
 
+/** As far as a level goes, so that its digits fit a number: further than anyone would press a button to. */
+static f64 LUCK_END = 1000000.0;
+
 static f64 LUCK_POINTS = 3700.0;
 
-/** How hard each level pulls, from the lowest offered to the highest. */
+/** How hard each level a slider has pulls, from the lowest to the highest. */
 static f64[] PULLS = [-2.3, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.65, 2.4];
+
+/** What each half step past those adds, about as much as the last one before it. */
+static f64 PAST_KIND = 0.75;
+static f64 PAST_CRUEL = 0.8;
 
 /** What the odds of a deal add up to, or nearly: whole numbers, so that two devices agree on it. */
 export static i32 ODDS = 65536;
 
-/** `level` if it is one offered, and otherwise none. */
+/** `level` if it is one there is, and otherwise none. */
 export f64 luckFrom(f64 level) {
   f64 steps = level / LUCK_STEP;
-  return level >= 0.0 - LUCK_MOST && level <= LUCK_MOST && steps == steps.floor() ? level : 0.0;
+  return level >= 0.0 - LUCK_END && level <= LUCK_END && steps == steps.floor() ? level : 0.0;
 }
 
 /** A level above 0 in digits: `1`, `1.5`. */
@@ -46,7 +53,7 @@ export string luckText(f64 level) {
   return level > 0.0 ? "+" + digits(level) : (level < 0.0 ? "−" + digits(0.0 - level) : "0");
 }
 
-/** What a level's pieces are like, in words, each half step further from an even deal than the last. */
+/** What a level's pieces are like, in words, each half step further from an even deal than the last, as far as the slider goes. */
 export string luckKind(f64 level) {
   f64 far = level < 0.0 ? 0.0 - level : level;
   if (far == 0.0) { return "Even deal"; }
@@ -92,11 +99,18 @@ export f64[] pieceWorths(Board b, fn<f64[](Board[])> future) {
   return out;
 }
 
+/** How hard `level` pulls. */
+export f64 pullOf(f64 level) {
+  if (level > LUCK_MOST) { return PULLS[PULLS.len() - 1] + (level - LUCK_MOST) / LUCK_STEP * PAST_KIND; }
+  if (level < 0.0 - LUCK_MOST) { return PULLS[0] + (level + LUCK_MOST) / LUCK_STEP * PAST_CRUEL; }
+  return PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
+}
+
 /** Each piece's share of the deal on `b` at `level`, going by `future`: together they are 1. */
 export f64[] luckShares(Board b, f64 level, fn<f64[](Board[])> future) {
-  f64 pull = PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
+  f64 pull = pullOf(level);
   f64[] shares = pieceWorths(b, future);
-  // From the likeliest piece, whose power is then 0, so none is too large to raise e to.
+  // From the likeliest piece, whose power is then 0, so none is too large to raise e to, however far the level.
   f64 top = pull * shares[0];
   for (f64 w in shares) { if (pull * w > top) { top = pull * w; } }
   f64 sum = 0.0;

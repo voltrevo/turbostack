@@ -222,13 +222,17 @@ export string test_luck_is_the_hosts_to_set_and_leaves_scores_plain() {
   m.join("ann", "", "a");
   m.join("bob", "", "b");
   t.ok(m.lucky(1, 1.5) && !m.lucky(5, 1.5) && !m.lucky(-1, 1.5), "set for a seat there is");
-  t.ok(!m.lucky(1, 0.3) && !m.lucky(1, 2.5) && m.seats.get(1).luck == 1.5, "to a level that is offered");
+  t.ok(!m.lucky(1, 0.3) && !m.lucky(1, 2000000.0) && m.seats.get(1).luck == 1.5, "to a level there is");
   RoomView seen = RoomView.create();
   seen.hear(m.snapshot(0 as i64), 0.0);
   t.ok(seen.seats.get(0).luck == 0.0 && seen.seats.get(1).luck == 1.5, "and the room is told");
   m.lucky(1, -2.0);
   seen.hear(m.roster(), 0.0);
   t.ok(seen.seats.get(1).luck == -2.0 && seen.seats.get(1).lucky() == " · luck −2", "cruel as well as kind");
+  m.lucky(1, 12.5);
+  seen.hear(m.roster(), 0.0);
+  t.ok(seen.seats.get(1).luck == 12.5 && seen.seats.get(1).lucky() == " · luck +12.5", "and as far as they like");
+  m.lucky(1, -2.0);
   m.start(0 as i64);
   m.tick(COUNT_MS);
   t.ok(!m.lucky(1, 0.0), "not once the match has started");

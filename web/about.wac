@@ -235,8 +235,8 @@ Node aboutArticle() {
         <p>A room plays as many matches as its players like: when one ends, whoever started it can call a rematch,
           and players can join or leave before the next begins. Whoever started
           it can also filter out a share of the worst moves for everyone in the room.</p>
-        <p>To even up a match, whoever started the room can give any player luck, from very cruel pieces to very kind
-          ones. It works as it does in a game alone, by tilting the odds of each piece on that player's own board, and
+        <p>To even up a match, whoever started the room can give any player luck, kinder pieces or crueller ones, as far
+          as they like. It works as it does in a game alone, by tilting the odds of each piece on that player's own board, and
           the scores and the race are left plain. Every deal draws once for the whole room, so players with no luck all
           get the same pieces, and a player with luck gets the same piece as they do as often as their odds allow.
           Everyone in the room sees each player's luck, and it stays for the next match until it is changed.</p>
