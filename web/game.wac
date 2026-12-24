@@ -102,7 +102,7 @@ import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClas
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, shiftIn, textIn, luckOf, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
-import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckNumber, luckSaid, luckOdds, luckText } from "../src/luck.wac";
+import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckKind, luckNumber, luckSaid, luckOdds, luckText } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, NOTCHES, PLAYING, Rival, RoomView, UNHEARD, handicapShown, multiplierOf, nameOf } from "./room.wac";
@@ -976,7 +976,7 @@ static string STYLE = """
   .assist button { margin-top: 12px; }
   .assist button[aria-pressed] { display: flex; align-items: center; justify-content: space-between;
     gap: 12px; text-align: left; padding: 14px; background: var(--bg); }
-  .assist label, .roomfilter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
+  .assist label, .assist .luck, .roomfilter { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
     padding: 14px; background: var(--bg); border: 1px solid var(--rule); border-radius: 12px; }
   .roomfilter { margin: 0 0 12px; }
   .roomfilter.hidden, .roomfilter .hidden { display: none; }
@@ -993,6 +993,11 @@ static string STYLE = """
   .assist .luck input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); }
   .assist .luck input::-moz-range-thumb { width: 26px; height: 26px; border: none; border-radius: 50%; background: var(--accent); }
   .assist small { color: var(--muted); font-weight: 400; margin-top: 4px; }
+  .assist .luck b { align-items: baseline; gap: 12px; }
+  .assist .luck b small { display: inline; margin-right: 8px; line-height: 1; }
+  .assist .luck button { display: inline; width: auto; margin: -13px 0; padding: 10px 0; background: none; border: 0; box-shadow: none; color: var(--accent);
+    font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .assist.why p { margin: 12px 0 0; line-height: 1.5; }
   .assist button.undo:disabled { opacity: .45; cursor: default; }
   .assist .undonote { margin: 6px 2px 0; color: var(--muted); font-size: .85rem; }
   .assist .undonote:empty { display: none; }
@@ -1888,13 +1893,20 @@ export async i32 main(Page page) {
     label.append("small").text(helpNotes[x]);
     toggles[x] = toggle;
   }
-  Element luckRow = helpCard.append("label");
+  // Not a label: the first control in one is what a tap on its words presses, which would be the link.
+  Element luckRow = helpCard.append("div");
   luckRow.attr("class", "luck");
   Element luckLabel = luckRow.append("span");
   Element luckName = luckLabel.append("b");
   luckName.append("span").text("Luck");
-  Element luckShown = luckName.append("span");
-  luckLabel.append("small").text("Kinder or crueller pieces for your board, from the next one. The expected score ignores it.");
+  Element luckValue = luckName.append("span");
+  Element luckWord = luckValue.append("small");
+  Element luckShown = luckValue.append("span");
+  Element luckNote = luckLabel.append("small");
+  luckNote.append("span").text("Tilts the odds of every piece. Any game can still go either way. ");
+  Element luckWhy = luckNote.append("button");
+  luckWhy.attr("type", "button");
+  luckWhy.text("How luck works");
   Element luckSlide = luckRow.append("input");
   luckSlide.attr("type", "range");
   luckSlide.attr("min", luckNumber(0.0 - LUCK_MOST));
@@ -1916,6 +1928,23 @@ export async i32 main(Page page) {
   Element done = helpCard.append("button");
   done.attr("class", "primary");
   done.text("Done");
+
+  // How the luck slider works, over Help: closing it goes back there.
+  Element whySheet = app.append("div");
+  whySheet.attr("class", "intro sheet hidden");
+  whySheet.attr("role", "dialog");
+  whySheet.attr("aria-label", "How luck works");
+  Element whyCard = whySheet.append("section");
+  whyCard.attr("class", "introcard assist why");
+  whyCard.append("h2").text("How luck works");
+  string[] whyText = ["Every time a piece is dealt, the game works out how well each of the seven would suit your board. Luck tilts the odds towards the better ones, or the worse ones below zero. At 0, all seven are equally likely.",
+                      "It never looks at how lucky you’ve been, so there’s no target: a kind game can still go badly.",
+                      "How much it adds up to: at +1, an average game is about as lucky as your luckiest 1 in 6. At +2, your luckiest 1 in 40. Below zero it’s the same for bad luck.",
+                      "Changes start from the next piece. The expected score assumes an even deal."];
+  for (string line in whyText) { whyCard.append("p").text(line); }
+  Element whyDone = whyCard.append("button");
+  whyDone.attr("class", "primary");
+  whyDone.text("Back");
 
   // A room, before its match: making one or joining one, then who is in it and the invitation, until the first seat
   // starts it.
@@ -2405,7 +2434,19 @@ export async i32 main(Page page) {
       showView(targetView);
     });
   }
+  bool whyOpen = false;
+  // How luck works lies over Help, which keeps its place under it.
+  fn<void(bool)> showWhy = (bool open) => {
+    if (open == whyOpen) { return; }
+    whyOpen = open;
+    whySheet.attr("class", open ? "intro sheet" : "intro sheet hidden");
+    helpSheet.attr("inert", open ? "" : null);
+    if (open) { whyDone.focus(); } else { luckWhy.focus(); }
+  };
+  luckWhy.on("click", Listen.none(), (ElementEvent e) => { showWhy(true); });
+  whyDone.on("click", Listen.none(), (ElementEvent e) => { showWhy(false); });
   fn<void()> closeSheet = () => {
+    showWhy(false);
     if (choosing) {
       choosing = false;
       introOpen = false;
@@ -2467,6 +2508,10 @@ export async i32 main(Page page) {
     touched = true;
     page.resumeAudio();
     if (aboutOpen || helpOpen || choosing) {
+      if (whyOpen) {
+        if (e.value == "Escape") { showWhy(false); }
+        return;
+      }
       if (e.value == "Escape" || (helpOpen && (e.value == "h" || e.value == "H"))) { closeSheet(); }
       return;
     }
@@ -2639,7 +2684,8 @@ export async i32 main(Page page) {
   }
   luckSlide.prop("value", luckNumber(luck));
   luckShown.text(luckText(luck));
-  luckSlide.attr("aria-valuetext", luckText(luck));
+  luckWord.text(luckKind(luck));
+  luckSlide.attr("aria-valuetext", luckText(luck) + ", " + luckKind(luck));
   toggles[0].attr("aria-pressed", coloursOn ? "true" : "false");
   toggles[1].attr("aria-pressed", showAI ? "true" : "false");
   toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
@@ -3356,7 +3402,8 @@ export async i32 main(Page page) {
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
       luckSlide.prop("value", luckNumber(luck));
       luckShown.text(luckText(luck));
-      luckSlide.attr("aria-valuetext", luckText(luck));
+      luckWord.text(luckKind(luck));
+      luckSlide.attr("aria-valuetext", luckText(luck) + ", " + luckKind(luck));
       if (luckMoved) {
         luckMoved = false;
         luckSetAt = "\{started}/\{moves.len()}";

@@ -1,7 +1,7 @@
 import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
-import { LUCK_MOST, LUCK_STEP, ODDS, dealBy, luckFrom, luckNumber, luckOdds, luckSaid, luckText, oddsOf, pieceWorths } from "../src/luck.wac";
+import { LUCK_MOST, LUCK_STEP, ODDS, dealBy, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckText, oddsOf, pieceWorths } from "../src/luck.wac";
 import { Zen } from "../src/zen.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
@@ -53,6 +53,10 @@ export string test_said() {
   t.ok(luckFrom(LUCK_MOST + LUCK_STEP) == 0.0 && luckFrom(0.3) == 0.0, "anything else is none");
   t.ok(luckText(-1.5) == "−1.5" && luckText(0.5) == "+0.5" && luckText(0.0) == "0" && luckText(2.0) == "+2", "shown");
   t.ok(luckSaid(0.0, 0.0) == "" && luckSaid(2.0, 2.0) == "luck +2" && luckSaid(-1.5, 0.0) == "luck −1.5 to 0", "in words");
+  t.ok(luckKind(0.0) == "Even deal" && luckKind(0.5) == "Slightly kind pieces" && luckKind(1.0) == "Kind pieces"
+       && luckKind(1.5) == "Kinder pieces" && luckKind(2.0) == "Very kind pieces", "kind");
+  t.ok(luckKind(-0.5) == "Slightly cruel pieces" && luckKind(-1.0) == "Cruel pieces" && luckKind(-1.5) == "Crueller pieces"
+       && luckKind(-2.0) == "Very cruel pieces", "cruel");
   // A record from before luck had none, rather than the −1 of a number that is missing.
   t.ok(luckOf("{\"move\":1}", "luck") == 0.0 && luckOf("{\"luck\":9}", "luck") == 0.0, "none said");
   t.ok(luckOf("{\"luck\":-2,\"nextLuck\":0.5}", "nextLuck") == 0.5, "the next one's");
