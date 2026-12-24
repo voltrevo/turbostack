@@ -11,11 +11,11 @@ mkdir -p "$out"
 wac run --allow-read --allow-write --allow-run tools/build.wac web/play.wac dist/site-play --title "Tetris, learned from nothing"
 cp dist/site-play/index.html "$out/duel.html"
 # The game carries its model's weights, so the one file works anywhere, and keeps your moves in the browser's own
-# storage, so it is granted files. It judges with dist5 (models/README.md), the strongest network of the dual shape.
+# storage, so it is granted files. It judges with nes-value (models/README.md).
 # The model's look ahead, for the judge and for a match's AI, runs in copies of the page started in workers of their
 # own (`modelWorker`), so it is built `--spawn modelWorker`.
-wac run --allow-read --allow-write tools/flatten.wac models/dist5.weights dist/dist5.flat
-wac run --allow-read --allow-write tools/embed.wac dist/dist5.flat web/dualweights.wac dualWeights
+wac run --allow-read --allow-write tools/flatten.wac models/nes-value.weights dist/nes-value.packed
+wac run --allow-read --allow-write tools/embed.wac dist/nes-value.packed web/judgeweights.wac judgeWeights
 wac run --allow-read --allow-write --allow-run tools/build.wac web/game.wac dist/site-game --title "TurboStack" --grant read,write --spawn modelWorker
 # Keep the game self-contained, including the two Latin font subsets and their licences.
 {

@@ -1,8 +1,11 @@
-// The one network the game judges by, for the page you play on, its workers and the review: dist5 (`models/README.md`).
-// Its weights come from `web/dualweights.wac`, which `tools/site.sh` makes.
+// The one network the game judges by, for the page you play on, its workers and the review: `nes-value`
+// (`models/README.md`). Its weights come from `web/judgeweights.wac`, which `tools/site.sh` makes.
 
 import { unbase64 } from "../src/base64.wac";
-import { SpatialNet } from "../src/spatial.wac";
-import { dualWeights } from "./dualweights.wac";
+import { SpatialNet, unpacked } from "../src/spatial.wac";
+import { judgeWeights } from "./judgeweights.wac";
 
-export SpatialNet judgeNet() { return SpatialNet.from(unbase64(dualWeights())); }
+/** Kept with every move judged, as `judge`: a move with none was judged by dist5, whose values are not on this scale. */
+export static string JUDGE = "nes-value";
+
+export SpatialNet judgeNet() { return SpatialNet.pieces(unpacked(unbase64(judgeWeights()))); }

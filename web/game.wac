@@ -13,7 +13,7 @@
 // on the board places it. The aim is drawn as a point with a faint line to the ghost's centre, for
 // the mouse too.
 //
-// **The judge** is the dual network (`models/dist5.weights`, the strongest of its shape) looking one piece ahead: the
+// **The judge** is a value network (`nes-value`, `models/README.md`) looking one piece ahead: the
 // three placements it values most greedily, and yours, each valued as the mean over the seven pieces that could come
 // next of the best that piece then allows. Placements it did not look ahead from keep their greedy value. A move's cost
 // is the best of those values less yours — expected points, not luck: both are valued on the same position, so the
@@ -47,8 +47,8 @@
 // leader's average pace, using the same Zen #38 scores and zero floor as rooms.
 // Each side's score counts a tetris more for this, so an early lead of a few lines is worth few seconds. The AI chooses as the judge does, looking a piece ahead from its three best, in a
 // worker of its own so the page never waits for it (`modelWorker`), and places a piece every timer cycle of its NES
-// level, so its difficulty is its level; hints are off. It is told 130 lines remain, whatever it has cleared: the model plays
-// differently near the end of its 130-line game, and a match has no end in lines. When both games are over without a
+// level, so its difficulty is its level; hints are off. It is told the game goes on and on, whatever it has cleared: the
+// model plays differently near the end of a 130-line game, and a match has no end in lines. When both games are over without a
 // winner, the higher score wins. A match is not saved to the account to resume, since the AI's game and the clock
 // would not come back with it; its moves are still kept, and shared, marked with the AI's level.
 //
@@ -95,11 +95,11 @@ import { parseInt, parseNumber, splitOn } from "../src/text.wac";
 import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
-import { judgeNet } from "./judgenet.wac";
+import { JUDGE, judgeNet } from "./judgenet.wac";
 import { RaceSide } from "./airace.wac";
 import { ZEN_NOTE } from "../src/zen.wac";
-import { GRADE_BOUNDS, NONE, bestIncluding, bestOf, gradeClassFor, gradeFor, lookValue, pieceValue, topOf } from "./judge.wac";
-import { recordedAiScore, recordedScore, ago, luckOf, numberIn, pushLines, textIn, wasLucky } from "./lines.wac";
+import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClassFor, gradeFor, lookValue, pieceValue, shownShift, topOf } from "./judge.wac";
+import { recordedAiScore, recordedScore, ago, numberIn, pushLines, shiftIn, textIn, luckOf, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
 import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckNumber, luckSaid, luckOdds, luckRarity, luckText } from "../src/luck.wac";
@@ -165,7 +165,7 @@ struct Move {
   i32 piece;
   Placement[] ps;
   Board[] cs;
-  /** Each placement's greedy value: its points plus head 0's value of the board it leaves. */
+  /** Each placement's greedy value: its points plus the value of the board it leaves. */
   f32[] q;
   /** Each placement's value looking a piece ahead, or `NONE` where the judge did not look. */
   f32[] la;
@@ -188,6 +188,8 @@ struct Move {
   f64 at;
   /** The dealer's state once this move's piece was dealt: taking the move back deals on from here. */
   i32 dealt;
+  /** Added to the judge's values to show them as forecasts (`shownShift`). */
+  f64 shift;
 }
 
 /** Use the authoritative room replay for everyone, including the player after a reconnect. */
@@ -229,6 +231,9 @@ void plotScores(Element svg, f64 width, bool roomOn, RoomView room, f64 roomMs, 
 
 /** The value the judge goes by: looking ahead where it did, greedy where it did not. */
 f32 judgeValue(Move m, i32 k) { return m.la[k] > NONE ? m.la[k] : m.q[k]; }
+
+/** The game's score as the judge expects it after placement `k`, to show. */
+i32 expected(Move m, i32 k) { return forecast(judgeValue(m, k), m.cs[k], m.shift); }
 
 void showLink(Element in, string href, string label) {
   Element a = in.append("a");
@@ -1266,13 +1271,13 @@ string medalName(i32 place) {
 }
 
 /**
- * The match AI's move: of `piece`'s placements on `b`, the one the judge would choose — ranked by head 0, the three
- * best looked at a piece deeper (`lookahead`), as the judge and `tools/cycle.wac` play. The board is told 130
- * lines remain, whatever it has cleared: the model plays differently near the end of its 130-line game, and a match
- * has no end in lines.
+ * The match AI's move: of `piece`'s placements on `b`, the one the judge would choose — ranked greedily, the three
+ * best looked at a piece deeper (`lookahead`), as the judge and `tools/cycle.wac` play. The board is told `ENDLESS`
+ * lines remain, whatever it has cleared: the model plays differently near the end of a 130-line game, and a match has
+ * no end in lines.
  */
 i32 aiChoice(SpatialNet net, Board b, i32 piece) {
-  b.linesMax = b.linesCleared + 130;
+  b.linesMax = b.linesCleared + ENDLESS;
   Placement[] aps = b.placements(piece);
   Board[] cs = Board[].filled(aps.len(), b);
   for (i32 k = 0; k < aps.len(); k++) { cs[k] = b.after(aps[k]); }
@@ -3220,7 +3225,7 @@ export async i32 main(Page page) {
           if (numberIn(savedRow, "limit") > 0.0) { lives = numberIn(savedRow, "lives") as~ i32; }
           // Shared already, when it was played: it is not sent again.
           Move resumed = Move(rx, board, colours, pc, rps, rcs, rq, rla, savedChoice, numberIn(savedRow, "ms"), savedHow, false, true, bestK,
-                        numberIn(savedRow, "loss"), numberIn(savedRow, "rank") as~ i32, 0.0 - 1.0, pieces.state);
+                        numberIn(savedRow, "loss"), numberIn(savedRow, "rank") as~ i32, 0.0 - 1.0, pieces.state, shiftIn(savedRow));
           moves.push(resumed);
           lost += resumed.loss;
           judgedCount++;
@@ -3248,7 +3253,7 @@ export async i32 main(Page page) {
             introOpen = false;
             intro.attr("class", "intro hidden");
           }
-          expectDd.text(thousands(whole(judgeValue(moves.get(moves.len() - 1), moves.get(moves.len() - 1).choice) as f64)));
+          expectDd.text(thousands(expected(moves.get(moves.len() - 1), moves.get(moves.len() - 1).choice)));
           reviewChanged = true;
           worstChanged = true;
         }
@@ -3280,8 +3285,8 @@ export async i32 main(Page page) {
       }
       warnedK = -1;
       redK = -1;
-      // A match has no end in lines, and the judge, like the AI, is told 130 remain.
-      if (aiLevel >= 0 || roomOn) { board.linesMax = board.linesCleared + 130; }
+      // A match has no end in lines, and the judge, like the AI, is told `ENDLESS` remain.
+      if (aiLevel >= 0 || roomOn) { board.linesMax = board.linesCleared + ENDLESS; }
       ps = board.placements(piece);
       if (ps.len() == 0 || board.finished || board.maxHeight() > 15) {
         over = true;
@@ -3457,7 +3462,7 @@ export async i32 main(Page page) {
       // The AI's next piece is asked about as soon as the last is placed, so its answer is ready when the piece is due.
       if (!aiOver && !aiWaiting) {
         aiPiece = aiPieces.next();
-        aiBoard.linesMax = aiBoard.linesCleared + 130;
+        aiBoard.linesMax = aiBoard.linesCleared + ENDLESS;
         aiAps = aiBoard.placements(aiPiece);
         if (aiAps.len() == 0 || aiBoard.finished || aiBoard.maxHeight() > 15) {
           aiOver = true;
@@ -4434,7 +4439,7 @@ export async i32 main(Page page) {
         quick.text("Took back move \{m.number}.");
         if (moves.len() > 0 && moves.get(moves.len() - 1).judged) {
           Move last = moves.get(moves.len() - 1);
-          expectDd.text(thousands(whole(judgeValue(last, last.choice) as f64)));
+          expectDd.text(thousands(expected(last, last.choice)));
           reviewChanged = true;
         } else {
           verdictCard.attr("class", "card lastmove");
@@ -4534,7 +4539,7 @@ export async i32 main(Page page) {
         }
         if (previewValues[k] > NONE) { la[k] = previewValues[k]; }
         Move m = Move(number, board, colours, piece, ps, cs, q, la, k, page.now() - shownAt, how, sharing, false, 0, 0.0, 0,
-                      roomOn ? roomMs : (aiLevel >= 0 ? matchMs : page.now() - startedNow), pieces.state);
+                      roomOn ? roomMs : (aiLevel >= 0 ? matchMs : page.now() - startedNow), pieces.state, shownShift(board));
         moves.push(m);
         if (pending < 0) { pending = moves.len() - 1; }
         quick.text("");
@@ -4671,7 +4676,7 @@ export async i32 main(Page page) {
       if (soundOn && m.choice == m.best) { bellSound.play(0.9); }
       else if (soundOn && m.loss >= GRADE_BOUNDS[3]) { blunderSound.play(0.9); }
       else if (soundOn && m.loss >= GRADE_BOUNDS[2]) { droopSound.play(0.8); }
-      expectDd.text(thousands(whole(mine as f64)));
+      expectDd.text(thousands(expected(m, m.choice)));
       reviewChanged = true;
       dirty = true;
 
@@ -4685,7 +4690,7 @@ export async i32 main(Page page) {
       }
       lines.push("{\"v\":1,\"start\":\{started},\"seed\":\{gameSeed},\"move\":\{m.number},\"piece\":\{m.piece},"
                  + "\"board\":\"\{m.before.compact()}\",\"lines\":\{m.before.linesCleared},\"score\":\{m.before.score},"
-                 + "\"choice\":\{m.choice},\"best\":\{m.best},\"ms\":\{whole(m.ms)},\"t\":\{whole(m.at)},\{m.how},\"q\":[\{qs}],\"la\":[\{las}]}");
+                 + "\"choice\":\{m.choice},\"best\":\{m.best},\"ms\":\{whole(m.ms)},\"t\":\{whole(m.at)},\{m.how},\"judge\":\"\{JUDGE}\",\"shift\":\{whole(m.shift)},\"q\":[\{qs}],\"la\":[\{las}]}");
       if (onServer && m.shared && sharing) {
         shareMove(origin.ok()!, lines.get(lines.len() - 1), (i32 status) => {
           if (status == 204) { sharedCount++; }
@@ -4702,7 +4707,7 @@ export async i32 main(Page page) {
         string saved = "{\"start\":\{started},\"seed\":\{gameSeed},\"move\":\{m.number},\"piece\":\{m.piece},\"choice\":\{m.choice},\"best\":\{m.best}"
                      + ",\"loss\":\{whole(m.loss)},\"rank\":\{m.rank},\"ms\":\{whole(m.ms)}"
                      + ",\"mine\":\{whole(judgeValue(m, m.choice) as f64)},\"top\":\{whole(judgeValue(m, m.best) as f64)}"
-                     + ",\"score\":\{left.score},\"lines\":\{left.linesCleared},\"tetrises\":\{left.tetrises}," + m.how + "}";
+                     + ",\"judge\":\"\{JUDGE}\",\"shift\":\{whole(m.shift)},\"score\":\{left.score},\"lines\":\{left.linesCleared},\"tetrises\":\{left.tetrises}," + m.how + "}";
         auto kept = await origin.ok()!.request("POST", "/api/game/move", postHeaders(), saved.toBytes());
         i32 status = kept.isOk() ? kept.ok()!.status : 0;
         if (status == 409) {
@@ -4780,7 +4785,7 @@ export async i32 main(Page page) {
         } else {
           detail1.text("\{ordinal(m.rank)} of \{m.ps.len()} placements · costs about \{thousands(whole(m.loss))} points");
         }
-        detail2.text("Model expects \{thousands(whole(judgeValue(m, m.best) as f64))} after its move, \{thousands(whole(judgeValue(m, m.choice) as f64))} after yours · \{whole(m.ms / 100.0) / 10}.\{whole(m.ms / 100.0) % 10} s to decide");
+        detail2.text("Model expects \{thousands(expected(m, m.best))} after its move, \{thousands(expected(m, m.choice))} after yours · \{whole(m.ms / 100.0) / 10}.\{whole(m.ms / 100.0) % 10} s to decide");
         i32[] outline = m.choice == m.best ? i32[]() : cellsOf(m.ps[m.best]);
         small.pixels(10 * SMALL, ROWS * SMALL, render(m.colours, SMALL, m.piece, cellsOf(m.ps[m.choice]), i32[](), outline, true, false));
         legend.text(m.choice == m.best ? "Filled: your move, and the model's" : "Filled: your move · outlined: the model's");

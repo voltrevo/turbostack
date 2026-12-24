@@ -1,10 +1,10 @@
 import { Check } from "./check.wac";
 import { Device, glorotUniform } from "tensor";
 import { Board } from "../src/board.wac";
-import { flattened } from "../src/flatten.wac";
+import { flattened, packed } from "../src/flatten.wac";
 import { Pieces } from "../src/game.wac";
 import { finalScoresOf } from "../src/selfplay.wac";
-import { SpatialNet } from "../src/spatial.wac";
+import { RUN, SpatialNet, correction, piecesLeft, unpacked } from "../src/spatial.wac";
 import { ValueConfig, ValueNet } from "../src/value.wac";
 
 /** The tables give what the tensor operations do, for both outputs, on tidy boards and wild ones, whatever came before. */
@@ -16,7 +16,7 @@ export string test_spatial_dual() {
   net.params[10] = d.variable(glorotUniform(d, [64, 2], 64, 2), "out/kernel");
   net.params[7] = d.variable(d.tensor(f32[].filled(64, 0.25), [64]), "dense1/bias");
   net.params[11] = d.variable(d.tensor([0.5, -0.25], [2]), "out/bias");
-  SpatialNet flat = SpatialNet.from(flattened(net));
+  SpatialNet flat = SpatialNet.dual(flattened(net.params));
   Pieces p = Pieces.seeded(3);
   Board b = Board.empty(130);
   f64 worst = 0.0;
@@ -43,5 +43,42 @@ export string test_spatial_dual() {
   }
   t.ok(worst < 0.05, "furthest apart: \{worst} points");
   t.ok(games > 0, "a game ended");
+  return t.report();
+}
+
+export string test_pieces_left() {
+  Check t = Check.create();
+  Board b = Board.empty(130);
+  t.ok(piecesLeft(b) == 340, "a whole game, as many as it knows");
+  for (i32 j = 0; j < 10; j++) { b.flip(j < 5 ? 19 : 18, j); }
+  b.linesCleared = 100;
+  t.ok(piecesLeft(b) == 93, "rounded down");
+  b.linesCleared = 130;
+  t.ok(piecesLeft(b) == 18, "what is left is allowed for");
+  b.finished = true;
+  t.ok(piecesLeft(b) == 0, "none once it is over");
+  return t.report();
+}
+
+export string test_correction() {
+  Check t = Check.create();
+  t.ok(correction(130) == 1492.0 && correction(1) == 117.0 && correction(0) == 117.0, "the ends");
+  t.ok(correction(15) == -9.5, "halfway between two");
+  return t.report();
+}
+
+export string test_packed() {
+  Check t = Check.create();
+  f32[] w = f32[].filled(RUN * 2 + 5, 0.0);
+  for (i32 k = 0; k < w.len(); k++) { w[k] = ((k * 37) % 101 - 50) as~ f32 / (k < RUN ? 1000.0 : 10.0); }
+  f32[] back = unpacked(packed(w, RUN));
+  t.ok(back.len() == w.len(), "as many");
+  f64 worst = 0.0;
+  for (i32 k = 0; k < w.len(); k++) {
+    f64 e = ((back[k] - w[k]) as f64) / (k < RUN ? 0.05 : 5.0);
+    if (e < 0.0) { e = -e; }
+    if (e > worst) { worst = e; }
+  }
+  t.ok(worst < 0.00002, "to within half a step of the largest in the run: \{worst}");
   return t.report();
 }

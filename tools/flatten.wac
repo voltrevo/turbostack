@@ -1,11 +1,11 @@
-// A `dual` network's weights as the page carries them (`src/flatten.wac`).
+// `nes-value`'s weights as the page carries them (`packed`, `src/flatten.wac`).
 //
 //     wac run --allow-read --allow-write tools/flatten.wac <weights> <out>
 
 import { Sys } from "std";
-import { Device, loadWeights } from "tensor";
-import { flattened } from "../src/flatten.wac";
-import { ValueConfig, ValueNet } from "../src/value.wac";
+import { Device, Variable, loadWeights } from "tensor";
+import { flattened, judgeParams, packed } from "../src/flatten.wac";
+import { RUN } from "../src/spatial.wac";
 
 export async i32 main(Sys sys) {
   string[] a = sys.args();
@@ -13,13 +13,13 @@ export async i32 main(Sys sys) {
     sys.log("usage: flatten.wac <weights> <out>");
     return 2;
   }
-  ValueNet net = ValueNet.create(Device.cpu(), ValueConfig.dual());
-  auto r = loadWeights(net.params, (await sys.readFile(a[0])).orElse(u8[]()));
+  Variable[] params = judgeParams(Device.cpu(), 15, 1);
+  auto r = loadWeights(params, (await sys.readFile(a[0])).orElse(u8[]()));
   if (r.isErr()) {
     sys.log("cannot load the weights: " + r.err()!);
     return 1;
   }
-  if ((await sys.writeFile(a[1], flattened(net))).isErr()) {
+  if ((await sys.writeFile(a[1], packed(flattened(params), RUN))).isErr()) {
     sys.log("flatten: cannot write \{a[1]}");
     return 1;
   }
