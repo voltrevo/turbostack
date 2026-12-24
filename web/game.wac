@@ -3844,13 +3844,16 @@ export async i32 main(Page page) {
     }
 
 
-    // **A room's race**, over the board: the two best of those not yet placed, you on the left when you are one of
-    // them, and the lead between them; then the others' boards, and the room's own screen before its match.
+    // **A room's race**, over the board: you on the left against the best of the others not yet placed, however you
+    // stand, or the two best when you only watch, and the lead between them; then the others' boards,
+    // and the room's own screen before its match.
     i32 myPlace = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).place : 0;
     i32 myScore = roomOn && room.you >= 0 && room.you < room.seats.len() ? room.seats.get(room.you).shown() : (aiLevel >= 0 ? humanRace.shown() : board.score);
     i32 roomLeft = -1;
     i32 roomRight = -1;
     f64 roomLead = 0.0;
+    // Whether you are one of the two best, whose lead decides the next place.
+    bool contending = false;
     f64 roomMs = room.ms(now);
     i32 raceNow = 0;
     if (roomOn) {
@@ -3862,9 +3865,9 @@ export async i32 main(Page page) {
       }
       i32[] order = room.state == PLAYING ? room.standing() : i32[]();
       if (order.len() >= 2) {
-        bool second = seated && order[1] == room.you;
-        roomLeft = second ? order[1] : order[0];
-        roomRight = second ? order[0] : order[1];
+        contending = seated && (order[0] == room.you || order[1] == room.you);
+        roomLeft = seated ? room.you : order[0];
+        roomRight = order[0] == roomLeft ? order[1] : order[0];
         roomLead = room.leadOf(roomLeft, roomRight, roomMs);
       }
       bool racing = roomLeft >= 0;
@@ -3880,7 +3883,15 @@ export async i32 main(Page page) {
       string fillAt = share >= 0.0 ? "left: \{(10.0 * (50.0 - half)).floor() / 10.0}%" : "left: 50%";
       leadFill.attr("style", fillAt + "; width: \{(10.0 * half).floor() / 10.0}%; background: " + pull);
       leadBall.attr("style", "left: \{(10.0 * (share >= 0.0 ? 50.0 - half : 50.0 + half)).floor() / 10.0}%; background: " + pull);
-      string by = "\{((roomLead < 0.0 ? 0.0 - roomLead : roomLead) / 100.0).floor() / 10.0} s";
+      // What is said is of the two best, as the next place goes by their lead: both are named when you are neither.
+      f64 topLead = racing ? room.leadOf(order[0], order[1], roomMs) : 0.0;
+      string by = "\{(topLead / 100.0).floor() / 10.0} s";
+      string leads = "";
+      if (racing) {
+        i32 top = room.leader >= 0 ? room.leader : order[0];
+        leads = top == room.you ? "You lead" : nameOf(room.seats.get(top)) + " leads";
+        if (seated && !contending) { leads += " " + nameOf(room.seats.get(top == order[0] ? order[1] : order[0])); }
+      }
       string prize = ordinal(room.placed() + 1);
       if (roomSock.len() == 0 && roomWanted) {
         matchSay.text("Connection lost · trying again");
@@ -3892,13 +3903,11 @@ export async i32 main(Page page) {
       } else if (racing && room.leader >= 0) {
         f64 left = (HOLD_MS - (roomMs - room.leadSince)) / 1000.0;
         if (left < 0.0) { left = 0.0; }
-        string who = room.leader == room.you ? "You lead" : nameOf(room.seats.get(room.leader)) + " leads";
-        matchSay.text(who + " by \{by} · \{prize} in \{(left * 10.0).ceil() / 10.0} s");
+        matchSay.text(leads + " by \{by} · \{prize} in \{(left * 10.0).ceil() / 10.0} s");
       } else if (racing && myPlace > 0) {
         matchSay.text("You are \{ordinal(myPlace)} · the others race for \{prize}");
       } else if (racing) {
-        string who = roomLead == 0.0 ? "Level" : ((roomLead > 0.0 ? (roomLeft == room.you ? "You lead" : nameOf(room.seats.get(roomLeft)) + " leads")
-                                                               : nameOf(room.seats.get(roomRight)) + " leads") + " by \{by}");
+        string who = topLead == 0.0 ? "Level" : leads + " by \{by}";
         matchSay.text(who + " · 20 s for 10 s takes \{prize}");
       } else {
         matchSay.text("");
@@ -4173,7 +4182,7 @@ export async i32 main(Page page) {
         bigText = count > 0 ? "\{count}" : "";
       } else if (room.state == PLAYING && now < goUntil) {
         bigText = "Go";
-      } else if (room.state == PLAYING && myPlace == 0 && room.leader >= 0 && (room.leader == room.you || roomLeft == room.you)) {
+      } else if (room.state == PLAYING && myPlace == 0 && room.leader >= 0 && contending) {
         // A winning lead being held, yours or over you: its seconds left.
         f64 left = (HOLD_MS - (roomMs - room.leadSince)) / 1000.0;
         bigText = "\{left > 0.0 ? left.ceil() as~ i32 : 0}";
