@@ -7,6 +7,8 @@
 // the hold starting again, until one is left, who takes the last place. A top-out freezes the score with zero future points,
 // so a player can still be placed by it or overtaken; once everyone left has topped out, they are placed by score, and
 // those level at zero by their full scores below it. A score reached sooner comes ahead of the same score reached later.
+// The last one still playing, everyone else placed or topped out, plays on only while their score is not below zero:
+// once it is, the match ends there and those left are placed the same way.
 //
 // **What evens a match is luck** (`src/luck.wac`): each seat's own, set before a match by the room's host, from cruel to
 // kind pieces. Scores, leads and places are plain. Every deal is one race among the seven pieces, the same for everyone
@@ -306,8 +308,8 @@ export struct Match {
   i32[] standing(this) { return this.ordered(false); }
 
   /**
-   * `standing`, or with `settled`, once no score can change, the order to place them in: of two level in the race, both
-   * at zero, the higher full score comes first, as everyone is shown it.
+   * `standing`, or with `settled`, once the match is over for everyone left, the order to place them in: of two level
+   * in the race, both at zero, the higher full score comes first, as everyone is shown it.
    */
   i32[] ordered(this, bool settled) {
     Vec<i32> order = Vec.create();
@@ -368,10 +370,17 @@ export struct Match {
         this.award(order[0], at);
         continue;
       }
-      bool allOver = true;
-      for (i32 i in order) { if (!this.seats.get(i).over) { allOver = false; } }
-      if (allOver) {
-        // Nobody's score can change now: placed as they stand.
+      i32 playing = 0;
+      bool below = false;
+      for (i32 i in order) {
+        Seat s = this.seats.get(i);
+        if (!s.over) {
+          playing++;
+          below = s.shown() < 0;
+        }
+      }
+      if (playing == 0 || (playing == 1 && below)) {
+        // Nobody's score can change now, or the last one playing is below zero: placed as they stand.
         for (i32 i in this.ordered(true)) { this.award(i, at); }
         continue;
       }
