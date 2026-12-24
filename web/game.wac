@@ -1332,6 +1332,8 @@ static string STYLE = """
     .playing.local .piece, .playing.local .quick { grid-area: 1 / 1 / 2 / -1; align-self: start; z-index: 2; pointer-events: none;
       min-height: 0; margin-top: 12px; padding: 1px 12px; border-radius: 999px; background: var(--card); font-size: 13px; }
     .playing.local .quick:empty { display: none; }
+    /* The end card says it too: still there to be read out. */
+    .playing.local .boardwrap.ended ~ .quick { clip-path: inset(50%); }
   }
   /* **A room's match, played**: the board as big as the screen lets it be and nothing over it. What the race is for
      now is said in the board's red zone; the others' boards are a strip under it, or beside it on a wide screen. One
