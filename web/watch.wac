@@ -10,9 +10,14 @@
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site } from "web";
 import { Result, Ticket, Vec } from "core";
 import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, renderPreview, thousands } from "./draw.wac";
+import { parseNumber } from "../src/text.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
 
 static i32 CELL = 20;
+
+/** The size the graph at the end is drawn at, before it is scaled to its room. */
+static f64 GRAPH_W = 560.0;
+static f64 GRAPH_H = 130.0;
 
 static string STYLE = """
   :root { color-scheme: dark; --bg: #121316; --card: #1b1d22; --rule: #2c2f36; --text: #eceae4; --muted: #9a988f; --accent: #5aa2f0;
@@ -46,7 +51,6 @@ static string STYLE = """
   /* The match over, the boards give room to the graph under them. */
   .grid.over .tile canvas { height: 44vh; }
   .grid.two.over .tile canvas { height: 19vh; }
-  .grid.two ~ .graph svg { zoom: 1.4; }
   .tile.away canvas { opacity: .45; }
   .tile.placed canvas { box-shadow: 0 0 0 .5vh var(--great); }
   .tile.pair canvas { box-shadow: 0 0 0 .4vh var(--accent); }
@@ -65,8 +69,10 @@ static string STYLE = """
          text-shadow: 0 0 6vh rgb(0 0 0 / .8); }
   .big.hidden { display: none; }
   .graph { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  /* Drawn small and shown large: a television is read from across the room. */
-  .graph svg { zoom: 1.7; overflow: visible; margin-bottom: 2.5vh; }
+  /* Its room goes by the screen, as the boards' does; the drawing is scaled to fill it. */
+  .graph .plot { width: 100%; height: 20.4vh; margin-bottom: 4vh; display: flex; justify-content: center; }
+  .grid.two ~ .graph .plot { height: 16.8vh; margin-bottom: 3.5vh; }
+  .graph svg { flex: none; overflow: visible; }
   .ask { flex: 1; display: grid; place-items: center; }
   .ask div { display: flex; gap: 1vw; font-size: 3vh; }
   .ask input, .ask button { font: inherit; padding: 1vh 1.5vw; border-radius: 1vh; border: 1px solid var(--rule); background: var(--card); color: var(--text); }
@@ -135,7 +141,18 @@ export async i32 main(Page page) {
   Element graphBox = app.append("div");
   graphBox.attr("class", "graph hidden");
   graphBox.append("strong").text("Board-adjusted score · 100-piece forecast");
-  Element graph = graphBox.append("svg");
+  Element plot = graphBox.append("div");
+  plot.attr("class", "plot");
+  Element graph = plot.append("svg");
+  // Drawn small and shown large, as a television is read from across the room, and as large on any screen.
+  plot.on("resize", Listen.none(), (ElementEvent e) => {
+    f64 ratio = parseNumber(e.value);
+    if (!(ratio > 0.0)) { ratio = 1.0; }
+    f64 wide = (e.x as f64) / ratio / GRAPH_W;
+    f64 high = (e.y as f64) / ratio / GRAPH_H;
+    f64 zoom = wide < high ? wide : high;
+    if (zoom > 0.0) { graph.attr("style", "zoom: \{(zoom * 1000.0).floor() / 1000.0}"); }
+  });
   Element ask = app.append("div");
   ask.attr("class", "ask hidden");
   Element askRow = ask.append("div");
@@ -369,7 +386,7 @@ export async i32 main(Page page) {
         sc[i] = room.seats.get(i).countedScores();
         tm[i] = room.seats.get(i).times;
       }
-      drawRace(graph, who, sc, tm, ms, 560.0, 130.0);
+      drawRace(graph, who, sc, tm, ms, GRAPH_W, GRAPH_H);
     }
     graphBox.attr("class", room.state == DONE && graphed ? "graph" : "graph hidden");
     if (!heard && trouble.len() > 0) {
