@@ -7,7 +7,7 @@
 // match's time moves this one on to it, never back, and between lines it runs on the page's.
 
 import { json.parse, json.JsonValue } from "wac";
-import { Ahead, raceLead, racePoints } from "../src/ahead.wac";
+import { Ahead, raceAbove, raceLead, racePoints } from "../src/ahead.wac";
 import { Vec } from "core";
 import { filterFrom } from "../src/filter.wac";
 import { luckFrom, luckText, racePiece } from "../src/luck.wac";
@@ -192,7 +192,7 @@ export struct RoomView {
     return n;
   }
 
-  /** The seats not yet placed, best first: by score, then by who reached it sooner — the referee's own order. */
+  /** The seats not yet placed, best first (`raceAbove`): the referee's own order. */
   i32[] standing(this) {
     Vec<i32> order = Vec.create();
     for (i32 i = 0; i < this.seats.len(); i++) {
@@ -202,7 +202,7 @@ export struct RoomView {
       order.push(i);
       while (at > 0) {
         Rival above = this.seats.get(order.get(at - 1));
-        if (above.counted() > s.counted() || (above.counted() == s.counted() && above.scoredAt() <= s.scoredAt())) { break; }
+        if (raceAbove(above.adjusted(), above.scoredAt(), s.adjusted(), s.scoredAt())) { break; }
         order.set(at, order.get(at - 1));
         at--;
       }

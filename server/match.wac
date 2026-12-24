@@ -31,7 +31,7 @@
 // from `out`, a line of JSON for each thing everyone in the room should hear. So the whole of it is tested as it is
 // (`test/match_test.wac`).
 
-import { Ahead, raceLead, racePoints, aheadAlone } from "../src/ahead.wac";
+import { Ahead, raceAbove, raceLead, racePoints, aheadAlone } from "../src/ahead.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { filterFrom } from "../src/filter.wac";
@@ -350,14 +350,8 @@ export struct Match {
     this.judge(now);
   }
 
-  /** The seats not yet placed, best first: by score as the race counts it, then by who reached it sooner. */
-  i32[] standing(this) { return this.ordered(false); }
-
-  /**
-   * `standing`, or with `settled`, once the match is over for everyone left, the order to place them in: of two level
-   * in the race, both at zero, the higher full score comes first, as everyone is shown it.
-   */
-  i32[] ordered(this, bool settled) {
+  /** The seats not yet placed, best first (`raceAbove`): the order they are shown in, and placed in if the match ends so. */
+  i32[] standing(this) {
     Vec<i32> order = Vec.create();
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
@@ -366,11 +360,7 @@ export struct Match {
       order.push(i);
       while (at > 0) {
         Seat above = this.seats.get(order.get(at - 1));
-        if (above.counted() > s.counted()) { break; }
-        if (above.counted() == s.counted()) {
-          bool level = !settled || above.shown() == s.shown();
-          if (level ? above.scoredAt <= s.scoredAt : above.shown() > s.shown()) { break; }
-        }
+        if (raceAbove(above.adjusted(), above.scoredAt as~ f64, s.adjusted(), s.scoredAt as~ f64)) { break; }
         order.set(at, order.get(at - 1));
         at--;
       }
@@ -427,7 +417,7 @@ export struct Match {
       }
       if (playing == 0 || (playing == 1 && below)) {
         // Nobody's score can change now, or the last one playing is below zero: placed as they stand.
-        for (i32 i in this.ordered(true)) { this.award(i, at); }
+        for (i32 i in this.standing()) { this.award(i, at); }
         continue;
       }
       this.lead(this.leadOf(order, at) >= LEAD_MS ? order[0] : -1, at);
@@ -452,7 +442,7 @@ export struct Match {
   void close(this, i64 now) {
     if (this.state != PLAYING) { return; }
     i64 at = this.ms(now);
-    for (i32 i in this.ordered(true)) { this.award(i, at); }
+    for (i32 i in this.standing()) { this.award(i, at); }
     this.state = DONE;
     this.endAt = now;
     this.leader = -1;
