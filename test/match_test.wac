@@ -279,6 +279,118 @@ export string test_a_lead_is_as_hard_to_build_with_luck_as_without() {
   return t.report();
 }
 
+/** Everyone's luck in the room, in seat order. */
+string lucks(Match m) {
+  string out = "";
+  for (i32 i = 0; i < m.seats.len(); i++) { out += (i > 0 ? " " : "") + "\{m.seats.get(i).luck as~ i32}"; }
+  return out;
+}
+
+/** A room of `n`, gathering, with luck that evens out. */
+Match evensOut(i32 n) {
+  Match m = Match.create(secretOf(7));
+  for (i32 i = 0; i < n; i++) { m.join("p\{i}", "", "t\{i}"); }
+  m.evening(true);
+  return m;
+}
+
+export string test_luck_evens_out() {
+  Check t = Check.create();
+  Match m = evensOut(2);
+  m = played(m, [300, 100]);
+  t.ok(lucks(m) == "-1 1" && m.evens, "two: " + lucks(m));
+  m = played(played(m, [300, 100]), [100, 300]);
+  t.ok(lucks(m) == "-1 1", "and on from there: " + lucks(m));
+  m.lucky(0, 3.0);
+  m = played(m, [300, 100]);
+  t.ok(lucks(m) == "2 2", "from what the host set: " + lucks(m));
+  for (i32 i = 0; i < 9; i++) { m = played(m, [300, 100]); }
+  t.ok(lucks(m) == "-7 11", "past the ends of the slider: " + lucks(m));
+  m.evening(false);
+  m = played(m, [300, 100]);
+  t.ok(lucks(m) == "-7 11" && !m.evens, "off, it stays: " + lucks(m));
+  Match all = played(evensOut(8), [1, 2, 3, 4, 8, 7, 6, 5]);
+  t.ok(lucks(all) == "1 1 1 1 -7 1 1 1", "eight: " + lucks(all));
+  // Set to a half and as far as luck goes.
+  Match far = evensOut(2);
+  far.lucky(0, -1000000.0);
+  far.lucky(1, 0.5);
+  far = played(far, [300, 100]);
+  t.ok(far.seats.get(0).luck == -1000000.0 && far.seats.get(1).luck == 1.5, "no further than it goes");
+  return t.report();
+}
+
+export string test_luck_evens_out_over_a_tie() {
+  Check t = Check.create();
+  Match three = played(evensOut(3), [300, 100, 300]);
+  t.ok(lucks(three) == "-1 2 -1", "two of three: " + lucks(three));
+  t.ok(lucks(played(evensOut(4), [200, 200, 200, 200])) == "0 0 0 0", "everyone");
+  // Level, but one was there first, which is what they are placed by.
+  Match m = evensOut(2);
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  scored(m, 0, 300, 2000 as i64);
+  scored(m, 1, 300, 1000 as i64);
+  m.close(COUNT_MS + 10000 as i64);
+  m = m.again(secretOf(9))!;
+  t.ok(lucks(m) == "1 -1", "sooner is no tie: " + lucks(m));
+  // First place won, and the same score reached by another only later.
+  m = evensOut(2);
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  scored(m, 0, 30000, 1000 as i64);
+  scored(m, 1, 100, 1000 as i64);
+  m.tick(COUNT_MS + 30000 as i64);
+  m.tick(COUNT_MS + 41000 as i64);
+  t.ok(m.state == DONE && m.seats.get(0).place == 1, "won by a lead held");
+  t.ok(lucks(m.again(secretOf(9))!) == "-1 1", "and played out");
+  return t.report();
+}
+
+export string test_luck_evens_out_for_who_was_there() {
+  Check t = Check.create();
+  // Gone in the middle of it, but with a seat still.
+  Match m = evensOut(3);
+  for (i32 i = 0; i < 3; i++) {
+    Seat s = m.seats.get(i);
+    s.connected = i == 1 ? 0 : 1;
+  }
+  m = played(m, [100, 300, 200]);
+  t.ok(lucks(m) == "1 -2 1", "a player away counts: " + lucks(m));
+  // Out of the room since, and someone new in it.
+  m.leave(1);
+  t.ok(m.join("new", "", "n") == 2 && lucks(m) == "1 1 0", "only their own goes with them: " + lucks(m));
+  // A room left with nobody having placed a piece: nobody won it.
+  m = evensOut(2);
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  m.close(COUNT_MS + 10000 as i64);
+  t.ok(lucks(m.again(secretOf(9))!) == "0 0", "nothing played");
+  return t.report();
+}
+
+export string test_luck_evening_out_is_the_rooms() {
+  Check t = Check.create();
+  Match m = Match.create(secretOf(7));
+  m.join("ann", "", "a");
+  m.join("bob", "", "b");
+  RoomView seen = RoomView.create();
+  seen.hear(m.snapshot(0 as i64), 0.0);
+  t.ok(!m.evens && !seen.evens, "off to begin with");
+  t.ok(lucks(played(m, [300, 100])) == "0 0", "and then nothing moves");
+  m = Match.create(secretOf(7));
+  m.join("ann", "", "a");
+  m.join("bob", "", "b");
+  t.ok(m.evening(true), "turned on");
+  seen.hear(m.snapshot(0 as i64), 0.0);
+  t.ok(seen.evens, "and the room is told");
+  m.start(0 as i64);
+  t.ok(!m.evening(false) && m.evens, "not once the match has started");
+  seen.hear("{\"t\":\"room\",\"state\":0,\"seats\":[]}", 0.0);
+  t.ok(!seen.evens, "an older server has none");
+  return t.report();
+}
+
 export string test_a_filter_is_the_rooms() {
   Check t = Check.create();
   Match m = Match.create(secretOf(7));

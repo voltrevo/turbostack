@@ -148,11 +148,13 @@ export struct RoomView {
   i32 host;
   /** The percentage of bad moves filtered out for everyone here (`web/reach.wac`), 0 for none. */
   i32 filter;
+  /** Whether everyone's luck moves after each match, against whoever won it. */
+  bool evens;
 
   Zen zen;
 
   RoomView create() {
-    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, Zen.create());
+    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, false, Zen.create());
   }
 
   /** The match's clock at the page's time `now`. */
@@ -247,6 +249,7 @@ export struct RoomView {
       this.game = intOf(v.member("game"), 0);
       this.host = intOf(v.member("host"), 0);
       this.filter = filterFrom(intOf(v.member("filter"), 0));
+      this.evens = v.member("evens")?.boolean() ?? false;
       this.leader = intOf(v.member("leader"), -1);
       this.leadSince = v.member("since")?.number() ?? 0.0;
       this.ms0 = v.member("ms")?.number() ?? 0.0;
