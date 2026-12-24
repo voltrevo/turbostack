@@ -227,7 +227,7 @@ Node aboutArticle() {
         <p>A room is a match among up to eight players, by invitation: whoever makes it sends the others its link or
           its six-character code. Everyone plays the same pieces, each on a board of their own, and the server deals
           them and referees. Both rooms and matches against the AI use line points plus Zen #38’s forecast
-          for the next 100 pieces, minus its forecast for an empty board. Negative scores count as zero for leads and places. The graph shows the full score.
+          for the next 100 pieces, minus its forecast for an empty board. Negative scores count as zero in the race; if everyone left has topped out, full scores decide a tie at zero. The graph shows the full score.
           A top-out leaves zero future points. Handicaps multiply the whole result. First place goes to whoever leads the next player by 20 seconds, at their own pace, for
           ten seconds; then second place is raced for the same way, and so on. A board that tops out keeps its score
           for the others to beat. There is no pause: a player who drops out can come back to their seat at any time,

@@ -5,8 +5,8 @@
 // second the leader has scored, each score counting a tetris more. **First place goes to whoever leads the next player
 // by `LEAD_MS` and keeps that for `HOLD_MS`**; they stop there, and the same is asked of the two best of those left,
 // the hold starting again, until one is left, who takes the last place. A top-out freezes the score with zero future points,
-// so a player can still be placed by it or overtaken; once everyone left has topped out, they are placed by score. A score
-// reached sooner comes ahead of the same score reached later.
+// so a player can still be placed by it or overtaken; once everyone left has topped out, they are placed by score, and
+// those level at zero by their full scores below it. A score reached sooner comes ahead of the same score reached later.
 //
 // **A handicap is a multiplier on a seat's score**, from a tenth to ten on an exponential scale (`multiplierOf`), set
 // before a match by the room's host: the race, its leads and its places all go by the handicapped Zen score floored at zero, and
@@ -405,7 +405,13 @@ export struct Match {
   }
 
   /** The seats not yet placed, best first: by score as the race counts it, then by who reached it sooner. */
-  i32[] standing(this) {
+  i32[] standing(this) { return this.ordered(false); }
+
+  /**
+   * `standing`, or with `settled`, once no score can change, the order to place them in: of two level in the race, both
+   * at zero, the higher full score comes first, as everyone is shown it.
+   */
+  i32[] ordered(this, bool settled) {
     Vec<i32> order = Vec.create();
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
@@ -414,7 +420,11 @@ export struct Match {
       order.push(i);
       while (at > 0) {
         Seat above = this.seats.get(order.get(at - 1));
-        if (above.counted() > s.counted() || (above.counted() == s.counted() && above.scoredAt <= s.scoredAt)) { break; }
+        if (above.counted() > s.counted()) { break; }
+        if (above.counted() == s.counted()) {
+          bool level = !settled || above.shown() == s.shown();
+          if (level ? above.scoredAt <= s.scoredAt : above.shown() > s.shown()) { break; }
+        }
         order.set(at, order.get(at - 1));
         at--;
       }
@@ -472,7 +482,7 @@ export struct Match {
       for (i32 i in order) { if (!this.seats.get(i).over) { allOver = false; } }
       if (allOver) {
         // Nobody's score can change now: placed as they stand.
-        for (i32 i in order) { this.award(i, at); }
+        for (i32 i in this.ordered(true)) { this.award(i, at); }
         continue;
       }
       this.lead(this.leadOf(order, at) >= LEAD_MS ? order[0] : -1, at);
@@ -497,8 +507,7 @@ export struct Match {
   void close(this, i64 now) {
     if (this.state != PLAYING) { return; }
     i64 at = this.ms(now);
-    i32[] order = this.standing();
-    for (i32 i in order) { this.award(i, at); }
+    for (i32 i in this.ordered(true)) { this.award(i, at); }
     this.state = DONE;
     this.endAt = now;
     this.leader = -1;

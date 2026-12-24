@@ -658,7 +658,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       otherTiles[i] = tile;
     }
   }
-  if (zenRace) { note.text(ZEN_NOTE + (kind == "m-" ? " Handicaps apply to the full score." : "") + " Negative scores count as zero for standings."); }
+  if (zenRace) { note.text(ZEN_NOTE + (kind == "m-" ? " Handicaps apply to the full score." : "") + " Negative scores count as zero in the race."); }
   // A match's score is the board-adjusted one already.
   adjustedRow.attr("class", zenRace ? "hidden" : "");
   Zen zen = Zen.create();

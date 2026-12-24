@@ -108,7 +108,49 @@ export string test_floor_for_final_places() {
   a.over = true;
   b.over = true;
   m.tick(COUNT_MS + 3000 as i64);
-  t.ok(b.place == 1 && a.place == 2, "zero scores use the usual earlier-score tiebreak");
+  t.ok(a.place == 1 && b.place == 2, "level at zero, the higher full score is ahead though it came later");
   t.ok(a.shown() == -100 && b.shown() == -200, "placing does not overwrite the signed scores");
+  return t.report();
+}
+
+/** Seats with these full scores, each reached a second after the one before, all topped out: their places. */
+i32[] placesOf(f64[] full, f64[] handicaps) {
+  Match m = Match.create(7);
+  for (i32 i = 0; i < full.len(); i++) { m.join("p", "", "p\{i}"); }
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  for (i32 i = 0; i < full.len(); i++) {
+    auto s = m.seats.get(i);
+    s.credit = full[i];
+    s.handicap = handicaps[i];
+    s.scoredAt = (i as i64) * (1000 as i64);
+    s.over = true;
+  }
+  m.tick(COUNT_MS + 9000 as i64);
+  return [m.seats.get(0).place, m.seats.get(1).place, m.seats.get(2).place];
+}
+
+export string test_ties_at_zero_go_by_full_score() {
+  Check t = Check.create();
+  f64[] even = [1.0, 1.0, 1.0];
+  i32[] p = placesOf([-6214.0, 40.0, -6134.0], even);
+  t.ok(p[1] == 1 && p[2] == 2 && p[0] == 3, "above zero first, then by how far below");
+  p = placesOf([-6134.0, -6000.0, -6134.0], even);
+  t.ok(p[1] == 1 && p[0] == 2 && p[2] == 3, "the same full score: the sooner first");
+  p = placesOf([-6134.0, -6214.0, -7000.0], [2.0, 1.0, 1.0]);
+  t.ok(p[1] == 1 && p[2] == 2 && p[0] == 3, "full scores are as shown, handicap and all");
+  // While someone left can still play, a tie at zero stands as it was reached.
+  Match m = Match.create(7);
+  m.join("a", "", "a");
+  m.join("b", "", "b");
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  auto a = m.seats.get(0);
+  auto b = m.seats.get(1);
+  a.credit = -200.0;
+  a.over = true;
+  b.credit = -100.0;
+  b.scoredAt = 1000 as i64;
+  t.ok(m.standing()[0] == 0 && m.placed == 0, "nothing is settled before then");
   return t.report();
 }
