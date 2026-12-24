@@ -1281,6 +1281,58 @@ static string STYLE = """
   @media (orientation: landscape) and (max-height: 520px) {
     .playing.local .hud, .playing.local .match { order: 4; }
   }
+  /* **A game outside a room**: the board gets the height, and what goes with it is beside it, or on a phone in one row
+     under it. Only a match's tug of war stays under the board on a wide screen. */
+  @media (min-width: 760px) and (min-height: 521px) {
+    .shell { --tabs: calc(57px + var(--bottom)); }
+    .playing.local .layout {
+      --under: 0px;
+      --bh: max(205px, min(100dvh - 79px - max(4px, env(safe-area-inset-top, 0px)) - var(--tabs) - var(--under), (100vw - 312px) * 1.6));
+      grid-template-columns: auto minmax(15rem, 24rem); grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 0 24px;
+      padding: 8px 9px;
+    }
+    .playing.local .layout:has(.vs) { --under: 74px; }
+    .playing.local .boardcol { display: contents; }
+    .playing.local .boardcol > *, .playing.local .panel { grid-column: 2; order: 0; }
+    .playing.local .boardwrap { grid-column: 1; grid-row: 1 / 6; align-self: start; margin: 7px 0; }
+    .playing.local .boardwrap canvas.board { height: var(--bh); }
+    .playing.local .match { grid-column: 1; grid-row: 1 / 6; align-self: start; margin-top: calc(var(--bh) + 19px); }
+    .playing.local .hud { grid-row: 1; margin-bottom: 12px; }
+    .playing.local .actions { grid-row: 2; width: 100%; margin: 0 0 12px; }
+    .playing.local .piece, .playing.local .quick { grid-row: 3; margin-bottom: 8px; }
+    .playing.local .boardcol .help { grid-row: 4; max-width: none; margin-bottom: 12px; }
+    .playing.local .panel { grid-row: 5; max-width: none; padding: 0 0 6px; }
+    /* The score and lines are right above. */
+    .playing.local .boardcol:not(.vs) ~ .panel .thisgame dl > div:first-child,
+    .playing.local .boardcol:not(.vs):not(:has(.timer:not(.hidden))) ~ .panel .thisgame dl > div:nth-child(2) { display: none; }
+  }
+  /* Room for the tabs in the bar, which leaves the board their height too. */
+  @media (min-width: 1000px) and (min-height: 521px) {
+    main.shell { position: relative; max-width: max(72rem, (100dvh - 83px) * .625 + 30rem); }
+    .shell:not(.race) { --tabs: 0px; }
+    .playing:not(.local, .race) .boardwrap canvas.board { height: clamp(240px, 100dvh - 230px, 552px); }
+    .shell:not(.race) .tabs { position: absolute; top: max(4px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+                              width: 20rem; padding: 0; border: none; }
+  }
+  @media (max-width: 759px) and (orientation: portrait) {
+    .playing.local .layout {
+      --bh: max(200px, min(100dvh - 188px - max(4px, env(safe-area-inset-top, 0px)) - var(--bottom), (100vw - 42px) * 1.6, 800px));
+      padding-block: 2px;
+    }
+    .playing.local .boardcol { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; gap: 7px 8px;
+                               align-content: safe center; justify-items: center; }
+    .playing.local .boardwrap { grid-area: 1 / 1 / 2 / -1; height: var(--bh); min-height: 0; margin: 8px 0; }
+    .playing.local .hud, .playing.local .match { grid-area: 2 / 1; min-height: 54px; padding: 2px 14px; }
+    .playing.local .actions { grid-area: 2 / 2; width: auto; gap: 8px; margin: 0; }
+    .playing.local .actions .placecue, .playing.local .actions .word { display: none; }
+    .playing.local .actions .icon { display: block; margin: 0 auto; }
+    .playing.local .actions button { min-width: 54px; min-height: 50px; }
+    .playing.local .boardcol .luckcard { grid-area: 3 / 1 / 4 / -1; }
+    /* What there is to say, on the board's red zone, so that a line coming and going never resizes the board. */
+    .playing.local .piece, .playing.local .quick { grid-area: 1 / 1 / 2 / -1; align-self: start; z-index: 2; pointer-events: none;
+      min-height: 0; margin-top: 12px; padding: 1px 12px; border-radius: 999px; background: var(--card); font-size: 13px; }
+    .playing.local .quick:empty { display: none; }
+  }
   /* **A room's match, played**: the board as big as the screen lets it be and nothing over it. What the race is for
      now is said in the board's red zone; the others' boards are a strip under it, or beside it on a wide screen. One
      medal, for the place being raced for, sits on the corner of whoever leads for it and moves when that changes;
@@ -1295,17 +1347,26 @@ static string STYLE = """
     position: fixed; inset: 0; z-index: 5; display: block; padding: 0; overflow: hidden; background: var(--bg);
     --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
     --H: calc(100dvh - var(--st) - var(--sb));
-    --strip: clamp(120px, 17dvh, 210px);
-    --bh: min(var(--H) - 24px - var(--strip), (100vw - 40px) * 1.6);
+    --strip: clamp(108px, 17dvh, 210px);
+    --tug: 42px;
+    --bh: min(var(--H) - 24px - var(--strip) - var(--tug), (100vw - 40px) * 1.6);
     --bw: calc(var(--bh) * .625);
     --bx: calc((100vw - var(--bw)) / 2);
     --by: calc(8px + var(--st));
     --gap: 8px; --lab: 0px;
-    --x0: 18px; --y0: calc(var(--by) + var(--bh) + 16px);
-    --tw: min((var(--H) - var(--bh) - 48px) / 1.6, (100vw - 96px - (var(--n) - 1) * 8px) / var(--n));
+    --x0: 18px; --y0: calc(var(--by) + var(--bh) + var(--tug) + 16px);
+    --tw: min((var(--H) - var(--bh) - var(--tug) - 48px) / 1.6, (100vw - 96px - (var(--n) - 1) * 8px) / var(--n));
   }
   .shell.race .boardwrap { position: absolute; left: var(--bx); top: var(--by); margin: 0; }
   .shell.race .boardwrap canvas.board { height: var(--bh); min-height: 0; }
+  /* The tug of war, right under the board: your lead or theirs, and the scores. */
+  .shell.race:not(.watching) .match:not(.hidden) { display: block; position: absolute; left: var(--bx); width: var(--bw);
+    top: calc(var(--by) + var(--bh) + 11px); min-height: 0; padding: 0 2px; background: none; border: none; box-shadow: none; }
+  .race .match .scores { display: grid; grid-template: 16px 20px / 1fr 1fr; gap: 0; }
+  .race .match .leadbar { grid-area: 1 / 1 / 2 / -1; }
+  .race .match .scores > span { font-size: 17px; }
+  .race .match .say { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .race:not(.watching) .zonebar, .race:not(.watching) .raceline .bar { display: none; }
   .race .zoneline { display: flex; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 6.25%; align-items: center;
                     justify-content: flex-end; padding: 0 10px; font-weight: 700; font-size: clamp(11px, 3.2vw, 14px); color: #f6ddd6;
                     white-space: nowrap; overflow: hidden; pointer-events: none; }
@@ -1368,7 +1429,7 @@ static string STYLE = """
   /* A screen wider than a board and its strip: the board the screen's height, the others in rows beside it. */
   @media (min-aspect-ratio: 9/10) {
     .shell.race .layout {
-      --bh: calc(var(--H) - 16px);
+      --bh: calc(var(--H) - 16px - var(--tug));
       --pw: min(100vw - var(--bw) - 56px, max(420px, var(--bh) * 1.1));
       --bx: max(16px, (100vw - var(--bw) - 24px - var(--pw)) / 2);
       --px: calc(var(--bx) + var(--bw) + 24px);
@@ -1889,7 +1950,7 @@ export async i32 main(Page page) {
   legend.text("Filled: your move · outlined: the model's");
 
   Element gameCard = panel.append("section");
-  gameCard.attr("class", "card");
+  gameCard.attr("class", "card thisgame");
   gameCard.append("h2").text("This game");
   Element stats = gameCard.append("dl");
   Element scoreDd = stat(stats, "Score");
