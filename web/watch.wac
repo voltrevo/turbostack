@@ -13,11 +13,14 @@ import { luckText } from "../src/luck.wac";
 import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, px, renderPreview, thousands } from "./draw.wac";
 import { parseNumber } from "../src/text.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
-import { Fit, fitted, gapOf } from "./watchfit.wac";
+import { Fit, fitted } from "./watchfit.wac";
 
 static i32 CELL = 20;
 
 /** The size of the graph's own letters, by which it is scaled to those around it. */
+/** How much larger names are where there is height to spare, and the height, in sizes of the words, that takes. */
+static f64 ROOMY = 1.25;
+static f64 ROOMY_HIGH = 3.4;
 static f64 GRAPH_TEXT = 11.0;
 /** The least of the height it takes under the boards, and of the width beside them. */
 static f64 GRAPH_LEAST = 0.3;
@@ -50,7 +53,7 @@ static string STYLE = """
   .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 2vh 2vw; }
   .stage.hidden { display: none; }
   .stage.right { flex-direction: row; }
-  .grid { flex: 1; min-width: 0; min-height: 0; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; }
+  .grid { flex: 1; min-width: 0; min-height: 0; display: grid; grid-auto-flow: column; justify-content: center; align-content: center; align-items: start; }
   .tile { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
   .grid.beside .tile { flex-direction: row; align-items: stretch; justify-content: center; text-align: left; }
   .board { position: relative; flex: none; aspect-ratio: 10 / 16; }
@@ -66,6 +69,7 @@ static string STYLE = """
   .words .name { font-weight: 700; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); }
   .words .score { font-size: 1.4em; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; white-space: nowrap; }
   .words .status { color: var(--muted); font-size: .8em; line-height: 1.25; min-height: 1.25em; }
+  .grid.roomy .status { font-size: .9em; }
   .lobby { flex: 1; display: grid; place-items: center; text-align: center; }
   .lobby .code { font: 800 16vh/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; margin: 2vh 0; }
   .lobby .how { font-size: 3.4vh; color: var(--muted); }
@@ -116,10 +120,10 @@ i32 longestWord(string s) {
   return run > most ? run : most;
 }
 
-/** The size of name `s`, beside the other words, where a line holds `ems` of them: smaller if a long word needs it. */
-f64 nameSize(string s, f64 ems) {
+/** The size of name `s` in sizes of the other words, `most` or less if a long word needs it, where a line is `ems` of them. */
+f64 nameSize(string s, f64 ems, f64 most) {
   f64 size = ems / (0.64 * (longestWord(s) as f64) + 0.1);
-  return size > 1.0 ? 1.0 : size < 0.7 ? 0.7 : size;
+  return size > most ? most : size < 0.7 ? 0.7 : size;
 }
 
 string seconds(f64 ms) { return "\{((ms < 0.0 ? 0.0 - ms : ms) / 100.0).floor() / 10.0} s"; }
@@ -245,6 +249,8 @@ export async i32 main(Page page) {
   bool graphRight = false;
   /** How wide a name may be, in sizes of the words. */
   f64 nameRoom = 6.0;
+  // The largest a name is, in the same.
+  f64 nameMost = 1.0;
 
   while (true) {
     f64 now = page.now();
@@ -378,7 +384,7 @@ export async i32 main(Page page) {
         bool pair = racing && (order[0] == i || order[1] == i);
         tiles[i].attr("class", "tile" + (r.place > 0 ? " placed" : (pair ? " pair" : "")) + (r.here || r.place > 0 ? "" : " away"));
         names[i].text(nameOf(r));
-        names[i].attr("style", "font-size: \{px(nameSize(nameOf(r), nameRoom))}em; color: " + RACE_COLOURS[i % RACE_COLOURS.len()]);
+        names[i].attr("style", "font-size: \{px(nameSize(nameOf(r), nameRoom, nameMost))}em; color: " + RACE_COLOURS[i % RACE_COLOURS.len()]);
         places[i].text(r.place > 0 ? ordinal(r.place) : "");
         statuses[i].text((r.over ? "topped out" : (r.here || r.place > 0 ? "\{r.board.linesCleared} lines" : "away")) + (r.luck != 0.0 ? " · luck " + luckText(r.luck) : ""));
       }
@@ -444,12 +450,12 @@ export async i32 main(Page page) {
       i32 status = lucky ? 22 : 10;
       f64 text = stageH * 0.036 < stageW * 0.024 ? stageH * 0.036 : stageW * 0.024;
       f64 gap = text * 0.9;
-      Fit f = fitted(n, stageW, done ? stageH * (1.0 - GRAPH_LEAST) - gap : stageH, text, longest, status);
+      Fit f = fitted(n, stageW, done ? stageH * (1.0 - GRAPH_LEAST) - gap : stageH, gap, text, longest, status);
       graphRight = false;
       f64 graphW = stageW;
       f64 graphH = stageH - f.high - gap;
       if (done) {
-        Fit side = fitted(n, stageW * (1.0 - GRAPH_WIDE) - gap, stageH, text, longest, status);
+        Fit side = fitted(n, stageW * (1.0 - GRAPH_WIDE) - gap, stageH, gap, text, longest, status);
         if (side.worth > f.worth) {
           f = side;
           graphRight = true;
@@ -458,12 +464,14 @@ export async i32 main(Page page) {
         }
       }
       stage.attr("class", graphRight ? "stage right" : "stage");
-      f64 space = gapOf(f.text);
-      nameRoom = f.beside ? 5.4 : (stageW * (graphRight ? 1.0 - GRAPH_WIDE : 1.0) - space * (f.cols as f64)) / (f.cols as f64) / f.text;
-      grid.attr("class", "grid" + (f.beside ? " beside" : "") + (f.board * dense < (ROWS * CELL) as f64 ? " small" : ""));
-      grid.attr("style", "gap: \{px(space)}px; font-size: \{px(f.text)}px; --lines: \{f.nameLines}");
+      // Where there is height to spare in play, it goes to the names and the lines about the players.
+      bool roomy = !done && !f.beside && stageH - f.high > f.text * ROOMY_HIGH;
+      nameMost = roomy ? ROOMY : 1.0;
+      nameRoom = f.beside ? 5.4 : f.wide / f.text;
+      grid.attr("class", "grid" + (f.beside ? " beside" : "") + (roomy ? " roomy" : "") + (f.board * dense < (ROWS * CELL) as f64 ? " small" : ""));
+      grid.attr("style", "gap: \{px(gap)}px; font-size: \{px(f.text)}px; --lines: \{roomy ? 2 : f.nameLines}");
       for (i32 i = 0; i < n; i++) {
-        tiles[i].attr("style", "order: \{done ? room.seats.get(i).place : 0}; width: calc((100% - \{px(space * ((f.cols - 1) as f64) + 0.5)}px) / \{f.cols})");
+        tiles[i].attr("style", "order: \{done ? room.seats.get(i).place : 0}; width: \{px(f.wide)}px");
         tiles[i].kidAt(0).attr("style", "height: \{px(f.board)}px");
         places[i].attr("style", "font-size: \{px(f.board * 0.17)}px");
       }
@@ -477,9 +485,10 @@ export async i32 main(Page page) {
           sc[i] = room.seats.get(i).countedScores();
           tm[i] = room.seats.get(i).times;
         }
-        // Drawn small and shown large, as a television is read from across the room, and as large on any screen.
+        // Drawn small and shown large, as a television is read from across the room, and as large on any screen, with
+        // room at the right for the widest name.
         f64 zoom = text * 0.8 / GRAPH_TEXT;
-        drawRace(graph, who, sc, tm, ms, graphW / zoom - 24.0, (graphH - stageH * 0.045) / zoom);
+        drawRace(graph, who, sc, tm, ms, graphW / zoom - (graphRight ? 42.0 : 24.0), (graphH - stageH * 0.045) / zoom);
         graph.attr("style", "zoom: \{px(zoom * 100.0)}%");
       }
     }

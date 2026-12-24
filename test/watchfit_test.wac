@@ -1,5 +1,5 @@
 import { Check } from "./check.wac";
-import { Fit, fitted, gapOf } from "../web/watchfit.wac";
+import { Fit, fitted } from "../web/watchfit.wac";
 
 export string test_watch_fits() {
   Check t = Check.create();
@@ -11,15 +11,14 @@ export string test_watch_fits() {
     for (i32 n = 2; n <= 8; n++) {
       for (i32 name in [3, 24]) {
         for (f64 part in [1.0, 0.66]) {
-          Fit f = fitted(n, wide[s], high[s] * part, text, name, 22);
-          i32 rows = (n + f.cols - 1) / f.cols;
-          f64 tile = (wide[s] - gapOf(f.text) * ((f.cols - 1) as f64)) / (f.cols as f64);
+          Fit f = fitted(n, wide[s], high[s] * part, text * 0.9, text, name, 22);
           string of = "\{n} on \{wide[s]} by \{high[s] * part}, names of \{name}";
           t.ok(f.board > 0.0 && f.high <= high[s] * part + 0.5, "no taller than its room: " + of);
-          t.ok(f.board / 1.6 + (f.beside ? f.text * 6.0 : 0.0) <= tile + 0.5, "no wider than its room: " + of);
-          t.ok(tile >= f.text * 5.5, "room for a five-figure score: " + of);
-          t.ok(f.text >= text * 0.84, "words no smaller than meant: " + of);
-          t.ok(f.board * (rows as f64) >= high[s] * part * 0.3, "boards that use its height: " + of);
+          t.ok(f.board / 1.6 + (f.beside ? f.text * 6.0 : 0.0) <= f.wide + 0.5, "no wider than its room: " + of);
+          t.ok(f.wide >= f.text * 5.5, "room for a five-figure score: " + of);
+          t.ok(f.wide * (n as f64) + text * 0.9 * ((n - 1) as f64) <= wide[s] + 0.5, "one row: " + of);
+          t.ok(f.text >= text * 0.8, "words about as large as meant: " + of);
+          t.ok(f.board >= f.wide * 1.6 - 0.5 || f.beside || f.high >= high[s] * part - 0.5, "nothing larger would fit: " + of);
         }
       }
     }

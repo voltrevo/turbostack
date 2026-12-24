@@ -1,5 +1,5 @@
-// How the watch page (`web/watch.wac`) fills its screen: the arrangement of so many boards, with a name, a score and a
-// line about each, that makes them largest for the room there is. Sizes are in pixels.
+// How the watch page (`web/watch.wac`) fills its screen: one row of boards, each with a name, a score and a line about
+// its player, as large as there is room for. Sizes are in pixels.
 
 /** A board is ten cells by sixteen. */
 static f64 TALL = 1.6;
@@ -11,10 +11,10 @@ static f64 SCORE_HIGH = 1.6;
 static f64 STATUS_HIGH = 1.05;
 
 export struct Fit {
-  i32 cols;
   /** Whether the words stand beside their board, not under it. */
   bool beside;
-  /** The height of a board, the size of the words, and how many lines a name may take. */
+  /** The width each player has, the height of a board, the size of the words, and how many lines a name may take. */
+  f64 wide;
   f64 board;
   f64 text;
   i32 nameLines;
@@ -24,40 +24,26 @@ export struct Fit {
   f64 high;
 }
 
-/** The space between boards, for words of `text`. */
-export f64 gapOf(f64 text) { return text * 0.9; }
-
 /** How many lines `chars` letters take in `wide`, at `size`, two at most. */
 i32 linesFor(i32 chars, f64 size, f64 wide) { return (chars as f64) * size > wide ? 2 : 1; }
 
 /**
- * `n` boards in `w` by `h`, the longest name `name` letters and the longest line about a player `status`, with words of
- * about `text`: a little less where room is short, and up to 2.4 times that where there is some to spare.
+ * `n` boards in `w` by `h`, `gap` apart, the longest name `name` letters and the longest line about a player `status`,
+ * with words of `text`: up to 2.4 times that where there is room to spare, and less where a score would not fit.
  */
-export Fit fitted(i32 n, f64 w, f64 h, f64 text, i32 name, i32 status) {
-  Fit best = Fit(n, false, 0.0, text, 1, -1.0, h);
-  for (i32 rows = 1; rows <= n; rows++) {
-    i32 cols = (n + rows - 1) / rows;
-    if (rows > 1 && cols == (n + rows - 2) / (rows - 1)) { continue; }
-    for (f64 grow in [0.85, 1.0, 1.2, 1.4, 1.7, 2.0, 2.4]) {
-      f64 t = text * grow;
-      f64 wide = (w - gapOf(t) * ((cols - 1) as f64)) / (cols as f64);
-      if (wide < SCORE_WIDE * t) {
-        // Too narrow for a score even at its smallest: smaller words, rather than one cut off.
-        if (grow > 0.9) { continue; }
-        t = wide / SCORE_WIDE;
-      }
-      f64 high = (h - gapOf(t) * ((rows - 1) as f64)) / (rows as f64);
-      i32 names = linesFor(name, t * 0.66, wide);
-      f64 words = t * (0.3 + NAME_HIGH * (names as f64) + SCORE_HIGH + STATUS_HIGH * (linesFor(status, t * 0.42, wide) as f64));
-      f64 under = high - words < wide * TALL ? high - words : wide * TALL;
-      f64 beside = high < (wide - BESIDE_WIDE * t) * TALL ? high : (wide - BESIDE_WIDE * t) * TALL;
-      for (bool side in [false, true]) {
-        f64 board = side ? beside : under;
-        f64 worth = board * (t < text ? t / text : 0.7 + 0.3 * t / text);
-        f64 taken = (side ? board : board + words) * (rows as f64) + gapOf(t) * ((rows - 1) as f64);
-        if (board > 0.0 && worth > best.worth) { best = Fit(cols, side, board, t, side ? 2 : names, worth, taken); }
-      }
+export Fit fitted(i32 n, f64 w, f64 h, f64 gap, f64 text, i32 name, i32 status) {
+  f64 wide = (w - gap * ((n - 1) as f64)) / (n as f64);
+  Fit best = Fit(false, wide, 0.0, text, 1, -1.0, h);
+  for (f64 grow in [1.0, 1.2, 1.4, 1.7, 2.0, 2.4]) {
+    f64 t = text * grow < wide / SCORE_WIDE ? text * grow : wide / SCORE_WIDE;
+    i32 names = linesFor(name, t * 0.66, wide);
+    f64 words = t * (0.3 + NAME_HIGH * (names as f64) + SCORE_HIGH + STATUS_HIGH * (linesFor(status, t * 0.42, wide) as f64));
+    f64 under = h - words < wide * TALL ? h - words : wide * TALL;
+    f64 beside = h < (wide - BESIDE_WIDE * t) * TALL ? h : (wide - BESIDE_WIDE * t) * TALL;
+    for (bool side in [false, true]) {
+      f64 board = side ? beside : under;
+      f64 worth = board * (t < text ? t / text : 0.82 + 0.18 * t / text);
+      if (board > 0.0 && worth > best.worth) { best = Fit(side, wide, board, t, side ? 2 : names, worth, side ? board : board + words); }
     }
   }
   return best;
