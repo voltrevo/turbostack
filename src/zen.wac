@@ -77,7 +77,17 @@ export struct Zen {
     return out;
   }
 
-  f64 adjusted(this, Board b) { return (b.score as f64) + this.forecast(b) - this.empty; }
+  /**
+   * The points a score counts as still to come on `b`: its forecast, and none where that is below zero. On a nearly full
+   * board the network can say so, which cannot happen, and topping out would raise the score. The odds of luck
+   * (`src/luck.wac`) were fitted to the forecast as it is, and use that.
+   */
+  f64 toCome(this, Board b) {
+    f64 ahead = this.forecast(b);
+    return ahead > 0.0 ? ahead : 0.0;
+  }
+
+  f64 adjusted(this, Board b) { return (b.score as f64) + this.toCome(b) - this.empty; }
 }
 
 /** Only comparisons use the floor. Keep the signed value for display and analysis. */
