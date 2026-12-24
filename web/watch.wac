@@ -10,15 +10,18 @@
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site } from "web";
 import { Result, Ticket, Vec } from "core";
 import { luckText } from "../src/luck.wac";
-import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, renderPreview, thousands } from "./draw.wac";
+import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, px, renderPreview, thousands } from "./draw.wac";
 import { parseNumber } from "../src/text.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
+import { Fit, fitted, gapOf } from "./watchfit.wac";
 
 static i32 CELL = 20;
 
-/** The size the graph at the end is drawn at, before it is scaled to its room. */
-static f64 GRAPH_W = 560.0;
-static f64 GRAPH_H = 130.0;
+/** The size of the graph's own letters, by which it is scaled to those around it. */
+static f64 GRAPH_TEXT = 11.0;
+/** The least of the height it takes under the boards, and of the width beside them. */
+static f64 GRAPH_LEAST = 0.3;
+static f64 GRAPH_WIDE = 0.42;
 
 static string STYLE = """
   :root { color-scheme: dark; --bg: #121316; --card: #1b1d22; --rule: #2c2f36; --text: #eceae4; --muted: #9a988f; --accent: #5aa2f0;
@@ -33,8 +36,9 @@ static string STYLE = """
   .head .clock { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 3.2vh; font-weight: 700; }
   .race { display: flex; align-items: center; gap: 1.5vw; font-size: 3vh; font-weight: 700; font-variant-numeric: tabular-nums; }
   .race.hidden, .say.hidden, .grid.hidden, .lobby.hidden, .ask.hidden, .graph.hidden { display: none; }
-  .race span { flex: none; min-width: 16vw; }
-  .race span:last-child { text-align: right; }
+  .race .side { flex: none; min-width: 16vw; max-width: 36vw; display: flex; gap: .4em; white-space: nowrap; }
+  .race .side:last-child { justify-content: flex-end; }
+  .race .who { overflow: hidden; text-overflow: ellipsis; }
   .leadbar { position: relative; flex: 1; height: 2.4vh; }
   .leadbar .track { position: absolute; inset: .7vh 0; border-radius: 1vh; background: var(--rule); }
   .leadbar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: var(--muted); }
@@ -42,25 +46,26 @@ static string STYLE = """
   .leadbar .ball { position: absolute; top: 0; width: 2.4vh; height: 2.4vh; margin-left: -1.2vh; border-radius: 50%; box-shadow: 0 0 0 .3vh var(--bg); }
   .say { text-align: center; font-size: 2.8vh; color: var(--muted); min-height: 3.8vh; }
   .say b { color: var(--text); }
-  .grid { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 2vh 2vw; }
-  .tile { display: flex; flex-direction: column; align-items: center; gap: .6vh; }
-  .tile canvas { height: 62vh; aspect-ratio: 10 / 16; border-radius: .8vh; image-rendering: pixelated; box-shadow: 0 0 0 .25vh var(--rule); }
-  .grid.two .tile canvas { height: 28vh; }
-  /* Two rows: three to a row for five or six boards, four for seven or eight. */
-  .grid.two .tile { flex: 0 0 30%; }
-  .grid.two.wide .tile { flex: 0 0 22%; }
-  /* The match over, the boards give room to the graph under them. */
-  .grid.over .tile canvas { height: 44vh; }
-  .grid.two.over .tile canvas { height: 19vh; }
+  /* The boards, and at the end the graph under them or to their right, sized by `arrange`. */
+  .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 2vh 2vw; }
+  .stage.hidden { display: none; }
+  .stage.right { flex-direction: row; }
+  .grid { flex: 1; min-width: 0; min-height: 0; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; }
+  .tile { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
+  .grid.beside .tile { flex-direction: row; align-items: stretch; justify-content: center; text-align: left; }
+  .board { position: relative; flex: none; aspect-ratio: 10 / 16; }
+  .board canvas { display: block; width: 100%; height: 100%; border-radius: .8vh; image-rendering: pixelated; box-shadow: 0 0 0 .25vh var(--rule); }
+  .grid.small canvas { image-rendering: auto; }
   .tile.away canvas { opacity: .45; }
-  .tile.placed canvas { box-shadow: 0 0 0 .5vh var(--great); }
+  .tile.placed canvas { box-shadow: 0 0 0 .4vh var(--great); }
   .tile.pair canvas { box-shadow: 0 0 0 .4vh var(--accent); }
-  .tile .name { font-size: 2.8vh; font-weight: 700; max-width: 40vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .grid.two .tile .name { font-size: 2.2vh; max-width: 20vh; }
-  .tile .score { font-size: 3.4vh; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-  .grid.two .tile .score { font-size: 2.6vh; }
-  .tile .status { color: var(--muted); font-size: 2vh; min-height: 2.8vh; }
-  .tile .status.place { color: var(--great); font-weight: 700; }
+  .board .place { position: absolute; left: 0; right: 0; top: 4%; text-align: center; font-weight: 800; line-height: 1; color: #fff;
+                  text-shadow: 0 0 .12em #000, 0 0 .3em #000, 0 .04em .1em #000; }
+  .words { min-width: 0; max-width: 100%; padding-top: .3em; }
+  .grid.beside .words { flex: 0 0 6em; padding: 0 0 0 .6em; align-self: center; }
+  .words .name { font-weight: 700; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); }
+  .words .score { font-size: 1.4em; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; white-space: nowrap; }
+  .words .status { color: var(--muted); font-size: .8em; line-height: 1.25; min-height: 1.25em; }
   .lobby { flex: 1; display: grid; place-items: center; text-align: center; }
   .lobby .code { font: 800 16vh/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; margin: 2vh 0; }
   .lobby .how { font-size: 3.4vh; color: var(--muted); }
@@ -69,11 +74,9 @@ static string STYLE = """
   .big { position: fixed; inset: 0; display: grid; place-items: center; font-size: 40vh; font-weight: 800; pointer-events: none;
          text-shadow: 0 0 6vh rgb(0 0 0 / .8); }
   .big.hidden { display: none; }
-  .graph { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  /* Its room goes by the screen, as the boards' does; the drawing is scaled to fill it. */
-  .graph .plot { width: 100%; height: 20.4vh; margin-bottom: 4vh; display: flex; justify-content: center; }
-  .grid.two ~ .graph .plot { height: 16.8vh; margin-bottom: 3.5vh; }
-  .graph svg { flex: none; overflow: visible; }
+  .graph { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 0; font-size: 2.4vh; }
+  .graph .plot { flex: 1; min-height: 0; width: 100%; overflow: hidden; }
+  .graph svg { display: block; overflow: visible; }
   .ask { flex: 1; display: grid; place-items: center; }
   .ask div { display: flex; gap: 1vw; font-size: 3vh; }
   .ask input, .ask button { font: inherit; padding: 1vh 1.5vw; border-radius: 1vh; border: 1px solid var(--rule); background: var(--card); color: var(--text); }
@@ -92,6 +95,31 @@ string codeOf(string s) {
     else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { out.push(c); }
   }
   return out.len() == 6 ? string.fromBytes(out.toArray()) : "";
+}
+
+/** How many letters `s` has, however many bytes each takes. */
+i32 lettersIn(string s) {
+  i32 n = 0;
+  for (u8 c in s.toBytes()) { if ((c & 192) != 128) { n++; } }
+  return n;
+}
+
+/** The letters in the longest word of `s`: where a line of it can't be broken well. */
+i32 longestWord(string s) {
+  i32 most = 0;
+  i32 run = 0;
+  for (u8 c in s.toBytes()) {
+    if ((c & 192) == 128) { continue; }
+    run++;
+    if (c == 32 || c == 45) { run = c == 32 ? run - 1 : run; if (run > most) { most = run; } run = 0; }
+  }
+  return run > most ? run : most;
+}
+
+/** The size of name `s`, beside the other words, where a line holds `ems` of them: smaller if a long word needs it. */
+f64 nameSize(string s, f64 ems) {
+  f64 size = ems / (0.64 * (longestWord(s) as f64) + 0.1);
+  return size > 1.0 ? 1.0 : size < 0.7 ? 0.7 : size;
 }
 
 string seconds(f64 ms) { return "\{((ms < 0.0 ? 0.0 - ms : ms) / 100.0).floor() / 10.0} s"; }
@@ -117,6 +145,10 @@ export async i32 main(Page page) {
   Element race = app.append("div");
   race.attr("class", "race hidden");
   Element raceA = race.append("span");
+  raceA.attr("class", "side");
+  Element raceNameA = raceA.append("span");
+  raceNameA.attr("class", "who");
+  Element raceScoreA = raceA.append("span");
   Element leadBar = race.append("div");
   leadBar.attr("class", "leadbar");
   leadBar.append("div").attr("class", "track");
@@ -126,6 +158,10 @@ export async i32 main(Page page) {
   Element leadBall = leadBar.append("div");
   leadBall.attr("class", "ball");
   Element raceB = race.append("span");
+  raceB.attr("class", "side");
+  Element raceScoreB = raceB.append("span");
+  Element raceNameB = raceB.append("span");
+  raceNameB.attr("class", "who");
   Element say = app.append("div");
   say.attr("class", "say hidden");
   Element lobby = app.append("div");
@@ -137,23 +173,28 @@ export async i32 main(Page page) {
   lobbyCode.attr("class", "code");
   Element lobbyWho = lobbyIn.append("div");
   lobbyWho.attr("class", "who");
-  Element grid = app.append("div");
-  grid.attr("class", "grid hidden");
-  Element graphBox = app.append("div");
+  Element stage = app.append("div");
+  stage.attr("class", "stage hidden");
+  // The room for the boards, in the page's pixels, and those of the screen to each: a new size arranges them again.
+  f64 stageW = 0.0;
+  f64 stageH = 0.0;
+  f64 dense = 1.0;
+  bool resized = false;
+  stage.on("resize", Listen.none(), (ElementEvent e) => {
+    f64 ratio = parseNumber(e.value);
+    dense = ratio > 0.0 ? ratio : 1.0;
+    stageW = (e.x as f64) / dense;
+    stageH = (e.y as f64) / dense;
+    resized = true;
+  });
+  Element grid = stage.append("div");
+  grid.attr("class", "grid");
+  Element graphBox = stage.append("div");
   graphBox.attr("class", "graph hidden");
   graphBox.append("strong").text("Board-adjusted score · 100-piece forecast");
   Element plot = graphBox.append("div");
   plot.attr("class", "plot");
   Element graph = plot.append("svg");
-  // Drawn small and shown large, as a television is read from across the room, and as large on any screen.
-  plot.on("resize", Listen.none(), (ElementEvent e) => {
-    f64 ratio = parseNumber(e.value);
-    if (!(ratio > 0.0)) { ratio = 1.0; }
-    f64 wide = (e.x as f64) / ratio / GRAPH_W;
-    f64 high = (e.y as f64) / ratio / GRAPH_H;
-    f64 zoom = wide < high ? wide : high;
-    if (zoom > 0.0) { graph.attr("style", "zoom: \{(zoom * 1000.0).floor() / 1000.0}"); }
-  });
   Element ask = app.append("div");
   ask.attr("class", "ask hidden");
   Element askRow = ask.append("div");
@@ -194,10 +235,16 @@ export async i32 main(Page page) {
   // The tiles drawn: one a seat, in seat order, remade when the number of seats changes.
   Element[] tiles = Element[]();
   Element[] canvases = Element[]();
+  Element[] places = Element[]();
+  Element[] words = Element[]();
   Element[] names = Element[]();
   Element[] scores = Element[]();
   Element[] statuses = Element[]();
-  bool graphed = false;
+  // What the boards are arranged for, and whether the graph is to their right, not under them.
+  string arranged = "";
+  bool graphRight = false;
+  /** How wide a name may be, in sizes of the words. */
+  f64 nameRoom = 6.0;
 
   while (true) {
     f64 now = page.now();
@@ -221,7 +268,7 @@ export async i32 main(Page page) {
         room = RoomView.create();
         tiles = Element[]();
         while (grid.kids.len() > 0) { grid.kidAt(0).remove(); }
-        graphed = false;
+        arranged = "";
         trouble = "";
         sock[0].send("{\"t\":\"hello\",\"watch\":1}");
       } else {
@@ -257,9 +304,8 @@ export async i32 main(Page page) {
       where.appendText(heard && room.state == LOBBY ? "" : " · \{shownHome}#room-\{code}");
     }
     lobby.attr("class", heard && room.state == LOBBY ? "lobby" : "lobby hidden");
-    grid.attr("class", heard && room.state != LOBBY ? ((room.seats.len() > 6 ? "grid two wide" : (room.seats.len() > 4 ? "grid two" : "grid")) + (room.state == DONE ? " over" : "")) : "grid hidden");
     f64 ms = room.ms(now);
-    clockEl.text(heard && room.state >= PLAYING ? clock(ms) : (sock.len() == 0 && code.len() > 0 && heard ? "reconnecting…" : ""));
+    clockEl.text(heard && room.state >= PLAYING ? (room.state == DONE ? "Final · " : "") + clock(ms) : (sock.len() == 0 && code.len() > 0 && heard ? "reconnecting…" : ""));
 
     if (heard && room.state == LOBBY) {
       lobbyHow.text("");
@@ -277,7 +323,7 @@ export async i32 main(Page page) {
         tiles = Element[]();
         while (grid.kids.len() > 0) { grid.kidAt(0).remove(); }
       }
-      graphed = false;
+      arranged = "";
       lobbyWho.text((who.len() > 0 ? (room.game > 0 ? "Match \{room.game + 1} · in the room: " : "In the room: ") + who : "Nobody is in the room yet.")
                     + (room.filter > 0 ? " · bad moves filtered \{room.filter}%" : ""));
     }
@@ -288,21 +334,31 @@ export async i32 main(Page page) {
       i32 n = room.seats.len();
       tiles = Element[].filled(n, grid);
       canvases = Element[].filled(n, grid);
+      places = Element[].filled(n, grid);
+      words = Element[].filled(n, grid);
       names = Element[].filled(n, grid);
       scores = Element[].filled(n, grid);
       statuses = Element[].filled(n, grid);
       for (i32 i = 0; i < n; i++) {
         tiles[i] = grid.append("div");
-        names[i] = tiles[i].append("div");
+        Element board = tiles[i].append("div");
+        board.attr("class", "board");
+        canvases[i] = board.append("canvas");
+        places[i] = board.append("div");
+        places[i].attr("class", "place");
+        words[i] = tiles[i].append("div");
+        words[i].attr("class", "words");
+        names[i] = words[i].append("div");
         names[i].attr("class", "name");
-        canvases[i] = tiles[i].append("canvas");
-        scores[i] = tiles[i].append("div");
+        scores[i] = words[i].append("div");
         scores[i].attr("class", "score");
-        statuses[i] = tiles[i].append("div");
+        statuses[i] = words[i].append("div");
+        statuses[i].attr("class", "status");
         Rival fresh = room.seats.get(i);
         fresh.stale = true;
       }
       room.changed = true;
+      arranged = "";
     }
     i32[] order = heard ? room.standing() : i32[]();
     bool racing = room.state == PLAYING && order.len() >= 2;
@@ -322,15 +378,15 @@ export async i32 main(Page page) {
         bool pair = racing && (order[0] == i || order[1] == i);
         tiles[i].attr("class", "tile" + (r.place > 0 ? " placed" : (pair ? " pair" : "")) + (r.here || r.place > 0 ? "" : " away"));
         names[i].text(nameOf(r));
-        names[i].attr("style", "color: " + RACE_COLOURS[i % RACE_COLOURS.len()]);
-        statuses[i].attr("class", r.place > 0 ? "status place" : "status");
-        statuses[i].text((r.place > 0 ? "\{ordinal(r.place)} place" : ("\{r.board.linesCleared} lines" + (r.over ? " · topped out" : (r.here ? "" : " · away")))) + r.lucky());
+        names[i].attr("style", "font-size: \{px(nameSize(nameOf(r), nameRoom))}em; color: " + RACE_COLOURS[i % RACE_COLOURS.len()]);
+        places[i].text(r.place > 0 ? ordinal(r.place) : "");
+        statuses[i].text((r.over ? "topped out" : (r.here || r.place > 0 ? "\{r.board.linesCleared} lines" : "away")) + (r.luck != 0.0 ? " · luck " + luckText(r.luck) : ""));
       }
     }
 
     // Who is racing whom: the two best of those not yet placed, the first on the left, and its lead.
     race.attr("class", racing ? "race" : "race hidden");
-    say.attr("class", heard && room.state != LOBBY ? "say" : "say hidden");
+    say.attr("class", heard && room.state != LOBBY && room.state != DONE ? "say" : "say hidden");
     string bigText = "";
     if (room.state == COUNTING) {
       f64 left = room.countUntil - now;
@@ -340,8 +396,10 @@ export async i32 main(Page page) {
       Rival a = room.seats.get(order[0]);
       Rival b = room.seats.get(order[1]);
       f64 lead = room.leadOf(order[0], order[1], ms);
-      raceA.text("\{nameOf(a)} \{thousands(a.shown())}");
-      raceB.text("\{thousands(b.shown())} \{nameOf(b)}");
+      raceNameA.text(nameOf(a));
+      raceScoreA.text(thousands(a.shown()));
+      raceScoreB.text(thousands(b.shown()));
+      raceNameB.text(nameOf(b));
       f64 share = lead / LEAD_MS;
       if (share > 1.0) { share = 1.0; }
       if (share < 0.0) { share = 0.0; }
@@ -362,34 +420,70 @@ export async i32 main(Page page) {
       }
     } else if (room.state == PLAYING) {
       say.text("");
-    } else if (room.state == DONE) {
-      string result = "";
-      for (i32 i in room.ranked()) {
-        Rival r = room.seats.get(i);
-        result += (result.len() > 0 ? " · " : "") + "\{ordinal(r.place)} \{nameOf(r)} \{thousands(r.shown())}";
-      }
-      // With two rows of boards the places are under each one, and the line would not fit.
-      say.text(room.seats.len() > 4 ? "Final standings" : "Final: " + result);
     }
     if (room.state == PLAYING && now < room.countUntil + 700.0 && ms < 1500.0) { bigText = "Go"; }
     big.text(bigText);
     big.attr("class", bigText.len() > 0 ? "big" : "big hidden");
 
-    // The match over: everyone's score over its time, under the boards.
-    if (room.state == DONE && !graphed && room.seats.len() > 0) {
-      graphed = true;
-      i32 n = room.seats.len();
-      string[] who = string[].filled(n, "");
-      Vec<i32>[] sc = Vec<i32>[].filled(n, Vec.create());
-      Vec<f64>[] tm = Vec<f64>[].filled(n, Vec.create());
+    // **Arranged** whenever the screen, the players or the match being over changes: as large as fits (`web/watchfit.wac`).
+    // At the end the boards go in the order of their places, with everyone's score over its time beside or under them.
+    bool done = room.state == DONE;
+    stage.attr("class", heard && room.state != LOBBY ? (graphRight ? "stage right" : "stage") : "stage hidden");
+    string key = "\{tiles.len()} \{done}";
+    if (tiles.len() > 0 && stageW > 0.0 && stageH > 0.0 && (key != arranged || resized)) {
+      arranged = key;
+      resized = false;
+      i32 n = tiles.len();
+      i32 longest = 0;
+      bool lucky = false;
       for (i32 i = 0; i < n; i++) {
-        who[i] = nameOf(room.seats.get(i)).slice(0, nameOf(room.seats.get(i)).len() < 8 ? nameOf(room.seats.get(i)).len() : 8);
-        sc[i] = room.seats.get(i).countedScores();
-        tm[i] = room.seats.get(i).times;
+        i32 chars = lettersIn(nameOf(room.seats.get(i)));
+        if (chars > longest) { longest = chars; }
+        if (room.seats.get(i).luck != 0.0) { lucky = true; }
       }
-      drawRace(graph, who, sc, tm, ms, GRAPH_W, GRAPH_H);
+      i32 status = lucky ? 22 : 10;
+      f64 text = stageH * 0.036 < stageW * 0.024 ? stageH * 0.036 : stageW * 0.024;
+      f64 gap = text * 0.9;
+      Fit f = fitted(n, stageW, done ? stageH * (1.0 - GRAPH_LEAST) - gap : stageH, text, longest, status);
+      graphRight = false;
+      f64 graphW = stageW;
+      f64 graphH = stageH - f.high - gap;
+      if (done) {
+        Fit side = fitted(n, stageW * (1.0 - GRAPH_WIDE) - gap, stageH, text, longest, status);
+        if (side.worth > f.worth) {
+          f = side;
+          graphRight = true;
+          graphW = stageW * GRAPH_WIDE;
+          graphH = stageH;
+        }
+      }
+      stage.attr("class", graphRight ? "stage right" : "stage");
+      f64 space = gapOf(f.text);
+      nameRoom = f.beside ? 5.4 : (stageW * (graphRight ? 1.0 - GRAPH_WIDE : 1.0) - space * (f.cols as f64)) / (f.cols as f64) / f.text;
+      grid.attr("class", "grid" + (f.beside ? " beside" : "") + (f.board * dense < (ROWS * CELL) as f64 ? " small" : ""));
+      grid.attr("style", "gap: \{px(space)}px; font-size: \{px(f.text)}px; --lines: \{f.nameLines}");
+      for (i32 i = 0; i < n; i++) {
+        tiles[i].attr("style", "order: \{done ? room.seats.get(i).place : 0}; width: calc((100% - \{px(space * ((f.cols - 1) as f64) + 0.5)}px) / \{f.cols})");
+        tiles[i].kidAt(0).attr("style", "height: \{px(f.board)}px");
+        places[i].attr("style", "font-size: \{px(f.board * 0.17)}px");
+      }
+      if (done) {
+        graphBox.attr("style", "width: \{px(graphW)}px; height: \{px(graphH)}px");
+        string[] who = string[].filled(n, "");
+        Vec<i32>[] sc = Vec<i32>[].filled(n, Vec.create());
+        Vec<f64>[] tm = Vec<f64>[].filled(n, Vec.create());
+        for (i32 i = 0; i < n; i++) {
+          who[i] = nameOf(room.seats.get(i)).slice(0, nameOf(room.seats.get(i)).len() < 8 ? nameOf(room.seats.get(i)).len() : 8);
+          sc[i] = room.seats.get(i).countedScores();
+          tm[i] = room.seats.get(i).times;
+        }
+        // Drawn small and shown large, as a television is read from across the room, and as large on any screen.
+        f64 zoom = text * 0.8 / GRAPH_TEXT;
+        drawRace(graph, who, sc, tm, ms, graphW / zoom - 24.0, (graphH - stageH * 0.045) / zoom);
+        graph.attr("style", "zoom: \{px(zoom * 100.0)}%");
+      }
     }
-    graphBox.attr("class", room.state == DONE && graphed ? "graph" : "graph hidden");
+    graphBox.attr("class", done && tiles.len() > 0 ? "graph" : "graph hidden");
     if (!heard && trouble.len() > 0) {
       say.attr("class", "say");
       say.text(trouble);
