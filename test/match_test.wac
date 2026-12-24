@@ -2,13 +2,14 @@
 
 import { Check } from "./check.wac";
 import { Board, Placement } from "../src/board.wac";
-import { Pieces } from "../src/game.wac";
+import { evenOdds, firstOf } from "../src/luck.wac";
+import { raceTimes, secretOf } from "../src/race.wac";
 import { RoomView } from "../web/room.wac";
-import { COUNT_MS, DONE, LOBBY, MAX_SEATS, Match, PLAYING, Seat, handicapText, multiplierOf, notchOf } from "../server/match.wac";
+import { COUNT_MS, DONE, LOBBY, MAX_SEATS, Match, PLAYING, Seat } from "../server/match.wac";
 
 /** A match of `n` seats, started at time 0: its first piece is at `COUNT_MS`. */
 Match started(i32 n) {
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   for (i32 i = 0; i < n; i++) { m.join("p\{i}", "", "t\{i}"); }
   m.start(0 as i64);
   m.tick(COUNT_MS);
@@ -35,13 +36,13 @@ bool said(Match m, string part) {
 
 export string test_a_room_gathers_then_counts_in() {
   Check t = Check.create();
-  Match m = Match.create(1);
+  Match m = Match.create(secretOf(1));
   t.ok(m.join("ann", "", "a") == 0, "the first seat");
   t.ok(!m.start(0 as i64), "one player is no match");
   t.ok(m.join("bob", "acct", "b") == 1, "the second seat");
   t.ok(m.seatOf("a", "") == 0 && m.seatOf("", "acct") == 1 && m.seatOf("x", "") == -1, "seats are found by token or account");
   t.ok(m.seatOf("", "") == -1, "nothing finds nobody");
-  t.ok(m.move(0, 1, 0, 0 as i64) != "", "no moves before the start");
+  t.ok(m.move(0, 1, 0, -1, 0 as i64) != "", "no moves before the start");
   t.ok(m.start(1000 as i64) && said(m, "\"t\":\"count\""), "the count in");
   t.ok(m.join("cy", "", "c") == -1, "nobody joins once it has started");
   m.tick(1000 as i64 + COUNT_MS - 1 as i64);
@@ -53,7 +54,7 @@ export string test_a_room_gathers_then_counts_in() {
 
 export string test_a_room_holds_eight() {
   Check t = Check.create();
-  Match m = Match.create(1);
+  Match m = Match.create(secretOf(1));
   for (i32 i = 0; i < MAX_SEATS; i++) { t.ok(m.join("p", "", "t\{i}") == i, "seat \{i}"); }
   t.ok(m.join("p", "", "late") == -1, "the ninth is turned away");
   m.leave(2);
@@ -64,27 +65,27 @@ export string test_a_room_holds_eight() {
 export string test_moves_are_played_by_the_rules_on_the_seeds_pieces() {
   Check t = Check.create();
   Match m = started(2);
-  Pieces want = Pieces.seeded(7);
-  i32 first = want.next();
-  i32 second = want.next();
+  i32 first = firstOf(raceTimes(secretOf(7), 0), evenOdds());
+  i32 second = firstOf(raceTimes(secretOf(7), 1), evenOdds());
   string[] dealt = m.deal(0);
   t.ok(dealt.len() == 2 && dealt[0] == "{\"t\":\"piece\",\"n\":1,\"piece\":\{first}}", dealt[0]);
   t.ok(dealt[1] == "{\"t\":\"piece\",\"n\":2,\"piece\":\{second}}", dealt[1]);
   Placement[] ps = Board.empty(130).placements(first);
-  t.ok(m.move(0, 1, ps.len(), COUNT_MS) != "", "a choice past the last");
-  t.ok(m.move(0, 2, 0, COUNT_MS) != "", "a move out of turn");
+  t.ok(m.move(0, 1, ps.len(), -1, COUNT_MS) != "", "a choice past the last");
+  t.ok(m.move(0, 2, 0, -1, COUNT_MS) != "", "a move out of turn");
   t.ok(m.aim(0, 1, 3, COUNT_MS + 400 as i64) == "{\"t\":\"aim\",\"seat\":0,\"n\":1,\"piece\":\{first},\"choice\":3}", "an aim is passed on");
   t.ok(m.aim(0, 2, 0, COUNT_MS + 400 as i64) == "" && m.aim(5, 1, 0, COUNT_MS + 400 as i64) == "", "but not one out of turn, or from no seat");
   t.ok(m.out.len() == 0 && m.seats.get(0).count() == 0, "and it changes nothing");
-  t.ok(m.move(0, 1, 3, COUNT_MS + 500 as i64) == "", "a move");
+  t.ok(m.move(0, 1, 3, (first + 1) % 7, COUNT_MS + 500 as i64) != "" && m.seats.get(0).count() == 0, "a move of a piece that was not dealt");
+  t.ok(m.move(0, 1, 3, first, COUNT_MS + 500 as i64) == "", "a move");
   t.ok(m.aim(0, 1, 3, COUNT_MS + 600 as i64) == "", "an aim for a move already played is dropped");
   t.ok(said(m, "\"t\":\"placed\",\"seat\":0,\"n\":1,\"piece\":\{first},\"grid\":\{ps[3].grid},\"row\":\{ps[3].row},\"col\":\{ps[3].col}"), "everyone hears it");
   t.ok(said(m, "\"ms\":500"), "timed by the match's clock");
-  t.ok(m.move(0, 1, 3, COUNT_MS + 900 as i64) == "" && m.seats.get(0).count() == 1, "the same move again is the same move");
-  t.ok(m.move(0, 1, 4, COUNT_MS + 900 as i64) != "", "but not another in its place");
+  t.ok(m.move(0, 1, 3, -1, COUNT_MS + 900 as i64) == "" && m.seats.get(0).count() == 1, "the same move again is the same move");
+  t.ok(m.move(0, 1, 4, -1, COUNT_MS + 900 as i64) != "", "but not another in its place");
   t.ok(m.deal(0)[0].indexOf("\"n\":2") > 0 && m.deal(1)[0].indexOf("\"n\":1") > 0, "each seat is dealt from where it is");
   // The other seat gets the same pieces.
-  t.ok(m.move(1, 1, 0, COUNT_MS + 1000 as i64) == "" && said(m, "\"seat\":1,\"n\":1,\"piece\":\{first}"), "the same first piece");
+  t.ok(m.move(1, 1, 0, -1, COUNT_MS + 1000 as i64) == "" && said(m, "\"seat\":1,\"n\":1,\"piece\":\{first}"), "the same first piece");
   return t.report();
 }
 
@@ -93,11 +94,11 @@ export string test_a_snapshot_replays_to_the_same_board() {
   Match m = started(2);
   Board mine = Board.empty(130);
   for (i32 n = 1; n <= 12; n++) {
-    i32 piece = m.pieceAt(n - 1);
+    i32 piece = m.seats.get(0).piece;
     Placement[] ps = mine.placements(piece);
     i32 k = (n * 5) % ps.len();
     mine = mine.after(ps[k]);
-    t.ok(m.move(0, n, k, COUNT_MS + (n * 100) as i64) == "", "move \{n}");
+    t.ok(m.move(0, n, k, -1, COUNT_MS + (n * 100) as i64) == "", "move \{n}");
   }
   t.ok(m.seats.get(0).board.compact() == mine.compact(), "the referee's board is the player's");
   string snap = m.snapshot(COUNT_MS + 5000 as i64);
@@ -120,7 +121,7 @@ export string test_first_place_takes_a_lead_held() {
   m.out.clear();
   m.tick(COUNT_MS + 70000 as i64);
   t.ok(m.seats.get(0).place == 1 && said(m, "\"t\":\"won\",\"seat\":0,\"place\":1,\"ms\":70000"), "first place at ten seconds");
-  t.ok(m.move(0, 1, 0, COUNT_MS + 70001 as i64) != "", "placed, they stop");
+  t.ok(m.move(0, 1, 0, -1, COUNT_MS + 70001 as i64) != "", "placed, they stop");
   t.ok(m.deal(0).len() == 0, "and are dealt no more");
   // Second against third: 2,400 against 1,200 at 70 s is 35 s, but the hold starts again.
   t.ok(m.leader == 1 && m.leadSince == 70000 as i64 && m.placed == 1, "the next two start their own ten seconds");
@@ -187,11 +188,11 @@ export string test_a_player_who_stacks_into_the_red_is_over() {
   i32 n = 0;
   while (!m.seats.get(0).over && n < 200) {
     n++;
-    t.ok(m.move(0, n, 0, COUNT_MS + (n * 10) as i64) == "", "move \{n}");
+    t.ok(m.move(0, n, 0, -1, COUNT_MS + (n * 10) as i64) == "", "move \{n}");
   }
   t.ok(m.seats.get(0).over && n < 200, "over after \{n} pieces");
   t.ok(said(m, "\"over\":true"), "and everyone is told");
-  t.ok(m.move(0, n + 1, 0, COUNT_MS + 5000 as i64) != "", "no more moves");
+  t.ok(m.move(0, n + 1, 0, -1, COUNT_MS + 5000 as i64) != "", "no more moves");
   t.ok(m.deal(0).len() == 0, "no more pieces");
   t.ok(m.state == PLAYING, "the other plays on");
   return t.report();
@@ -212,45 +213,44 @@ Match played(Match m, i32[] scores) {
   m.tick(COUNT_MS);
   for (i32 i = 0; i < scores.len(); i++) { scored(m, i, scores[i], 1000 as i64); }
   m.close(COUNT_MS + 10000 as i64);
-  return m.again(9)!;
+  return m.again(secretOf(9))!;
 }
 
-export string test_a_handicap_multiplies_the_score_the_race_goes_by() {
+export string test_luck_is_the_hosts_to_set_and_leaves_scores_plain() {
   Check t = Check.create();
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("ann", "", "a");
   m.join("bob", "", "b");
-  t.ok(m.handicap(1, 12) && !m.handicap(5, 12), "set for a seat there is");
-  t.ok(multiplierOf(0) == 1.0 && multiplierOf(40) == 10.0 && multiplierOf(-40) == 0.1 && multiplierOf(99) == 10.0, "a tenth to ten, 1 in the middle");
-  t.ok(multiplierOf(12) > 1.995 && multiplierOf(12) < 1.996 && multiplierOf(-12) * multiplierOf(12) > 0.999999, "every notch the same ratio, down as up");
-  t.ok(notchOf(2.0) == 12 && notchOf(0.5) == -12 && notchOf(1.0) == 0 && notchOf(1000.0) == 40 && notchOf(0.0) == -40, "the nearest notch to a multiplier");
-  for (i32 k = -40; k <= 40; k++) { t.ok(notchOf(multiplierOf(k)) == k, "notch \{k} is its own nearest"); }
-  t.ok(handicapText(1.25) == "1.25" && handicapText(2.0) == "2.00" && handicapText(0.1) == "0.10", "written plainly");
+  t.ok(m.lucky(1, 1.5) && !m.lucky(5, 1.5) && !m.lucky(-1, 1.5), "set for a seat there is");
+  t.ok(!m.lucky(1, 0.3) && !m.lucky(1, 2.5) && m.seats.get(1).luck == 1.5, "to a level that is offered");
+  RoomView seen = RoomView.create();
+  seen.hear(m.snapshot(0 as i64), 0.0);
+  t.ok(seen.seats.get(0).luck == 0.0 && seen.seats.get(1).luck == 1.5, "and the room is told");
+  m.lucky(1, -2.0);
+  seen.hear(m.roster(), 0.0);
+  t.ok(seen.seats.get(1).luck == -2.0 && seen.seats.get(1).lucky() == " · luck −2", "cruel as well as kind");
   m.start(0 as i64);
   m.tick(COUNT_MS);
-  t.ok(!m.handicap(1, 20), "not once the match has started");
+  t.ok(!m.lucky(1, 0.0), "not once the match has started");
   scored(m, 0, 1000, 500 as i64);
   scored(m, 1, 600, 600 as i64);
-  t.ok(m.standing()[0] == 1, "600 at 2 is ahead of 1000 at 1");
-  t.ok(m.snapshot(COUNT_MS).indexOf("\"x\":2.00,\"k\":12") > 0, "and the room is told the handicap");
-  m.close(COUNT_MS + 5000 as i64);
-  t.ok(m.seats.get(1).place == 1 && m.seats.get(1).board.score == 600, "placed by it, the board's score as it was");
+  t.ok(m.standing()[0] == 0 && m.seats.get(1).shown() == 600, "the higher score is ahead, whoever has luck");
   return t.report();
 }
 
 export string test_a_room_plays_again_with_the_same_seats() {
   Check t = Check.create();
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("ann", "acct", "a");
   m.join("bob", "", "b");
-  t.ok(m.again(9) is null, "not before a match is done");
-  m.handicap(1, 7);
+  t.ok(m.again(secretOf(9)) is null, "not before a match is done");
+  m.lucky(1, 1.0);
   m.filtered(80);
   Match next = played(m, [300, 100]);
   t.ok(next.filter == 80, "the filter kept");
   t.ok(next.state == LOBBY && next.seats.len() == 2 && next.games == 1, "gathering again");
   Seat bob = next.seats.get(1);
-  t.ok(bob.token == "b" && bob.handicap == multiplierOf(7) && bob.place == 0 && bob.board.score == 0 && bob.count() == 0, "seats and handicaps kept, boards new");
+  t.ok(bob.token == "b" && bob.luck == 1.0 && bob.piece == -1 && bob.place == 0 && bob.board.score == 0 && bob.count() == 0, "seats and luck kept, boards new");
   t.ok(next.join("cy", "", "c") == 2, "someone new can join between matches");
   next.leave(0);
   t.ok(next.seats.len() == 2 && next.seats.get(0).token == "b", "and someone can leave");
@@ -258,63 +258,26 @@ export string test_a_room_plays_again_with_the_same_seats() {
   return t.report();
 }
 
-export string test_after_a_few_matches_handicaps_that_level_the_medians_are_suggested() {
+export string test_a_lead_is_as_hard_to_build_with_luck_as_without() {
   Check t = Check.create();
-  Match m = Match.create(7);
-  m.join("ann", "", "a");
-  m.join("bob", "", "b");
-  m = played(m, [4000, 1000]);
-  m = played(m, [2000, 1000]);
-  t.ok(m.suggestion().len() == 0 && m.snapshot(0 as i64).indexOf("\"suggest\":[]") > 0, "nothing after two");
-  m.join("cy", "", "c");
-  m = played(m, [9000, 3000, 500]);
-  // Ann's paces are 400, 200 and 900 points a second, Bob's 100, 100 and 300: medians 400 and 100.
-  f64[] to = m.suggestion();
-  t.ok(to.len() == 3 && to[0] == 1.0 && to[1] == multiplierOf(24) && to[1] > 3.98 && to[1] < 3.99, "the best at 1, the other on the notch nearest what levels them");
-  t.ok(to[2] == 1.0, "and a newcomer left as they are");
-  t.ok(m.snapshot(0 as i64).indexOf("\"suggest\":[0,24,0]") > 0, "said to the room while it gathers");
-  t.ok(m.level() && m.seats.get(1).handicap == multiplierOf(24), "taken");
-  t.ok(m.suggestion().len() == 0, "and not suggested again while it stands");
-  m.handicap(1, 12);
-  t.ok(m.suggestion().len() == 3, "suggested again if it is changed");
-  m.quiet = true;
-  t.ok(m.suggestion().len() == 0 && !m.level(), "unless the room has asked not to be");
-  t.ok(played(m, [100, 100, 100]).quiet, "which it remembers");
-  return t.report();
-}
-
-export string test_a_lead_is_as_hard_to_build_with_a_handicap_as_without() {
-  Check t = Check.create();
-  // One tetris against nothing, ten seconds in: half the time at the leader's pace, whatever the leader's handicap.
-  for (i32 notch in [0, 40, -40, 17]) {
-    Match m = Match.create(7);
+  // Four lines at once against nothing, ten seconds in: half the time at the leader's pace, whatever the leader's luck.
+  for (f64 level in [0.0, 2.0, -2.0]) {
+    Match m = Match.create(secretOf(7));
     m.join("ann", "", "a");
     m.join("bob", "", "b");
-    m.handicap(0, notch);
+    m.lucky(0, level);
     m.start(0 as i64);
     m.tick(COUNT_MS);
     scored(m, 0, 1200, 1000 as i64);
     f64 lead = m.leadOf(m.standing(), 10000 as i64);
-    t.ok(lead > 4999.0 && lead < 5001.0, "at notch \{notch} a tetris leads by \{lead}");
+    t.ok(lead > 4999.0 && lead < 5001.0, "at \{level} the lead is \{lead}");
   }
-  // And the gap is in counted points: 1,000 at ×2 against 1,000 at ×1 is 1,000 at ×1 against 500.
-  Match m = started(2);
-  Seat ann = m.seats.get(0);
-  ann.handicap = 2.0;
-  scored(m, 0, 1000, 1000 as i64);
-  scored(m, 1, 1000, 1000 as i64);
-  f64 with = m.leadOf(m.standing(), 10000 as i64);
-  Match plain = started(2);
-  scored(plain, 0, 1000, 1000 as i64);
-  scored(plain, 1, 500, 1000 as i64);
-  f64 without = plain.leadOf(plain.standing(), 10000 as i64);
-  t.ok(with > without - 0.001 && with < without + 0.001 && m.standing()[0] == 0, "the same lead: \{with} and \{without}");
   return t.report();
 }
 
 export string test_a_filter_is_the_rooms() {
   Check t = Check.create();
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("ann", "", "a");
   m.join("bob", "", "b");
   RoomView seen = RoomView.create();

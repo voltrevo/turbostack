@@ -60,3 +60,32 @@ export f64 luckOf(string row, string key) {
 
 /** Whether a line of the history is a game that had luck on for any of it. */
 export bool wasLucky(string row) { return row.indexOf("\"luckLow\":") >= 0; }
+
+// **Matches from before rooms had luck** have a handicap in their records, a multiplier on a player's score, and are
+// shown as they were played: by its notch `k` on the scale it was set on, or in the oldest as `x`.
+
+/** The scale's ends: a tenth at `0 - NOTCHES`, ten at `NOTCHES`, each notch the fortieth root of ten. */
+static i32 NOTCHES = 40;
+static f64 NOTCH = 1.0592537251772889;
+
+f64 multiplierOf(i32 k) {
+  if (k >= NOTCHES) { return 10.0; }
+  if (k <= 0 - NOTCHES) { return 0.1; }
+  f64 x = 1.0;
+  for (i32 i = 0; i < k; i++) { x = x * NOTCH; }
+  for (i32 i = 0; i > k; i--) { x = x / NOTCH; }
+  return x;
+}
+
+/** What a player's score in a match's record was multiplied by: 1 in any with luck. */
+export f64 handicapOf(string row) {
+  if (row.indexOf("\"k\":") >= 0) { return multiplierOf(numberIn(row, "k") as~ i32); }
+  f64 x = numberIn(row, "x");
+  return x > 0.0 ? x : 1.0;
+}
+
+/** A handicap as it is shown, to two places: "×1.12", "×10.00". */
+export string handicapShown(f64 x) {
+  i32 h = (x * 100.0).round() as~ i32;
+  return "×\{h / 100}." + (h % 100 < 10 ? "0" : "") + "\{h % 100}";
+}

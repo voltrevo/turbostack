@@ -1,4 +1,5 @@
 // Exercise the actual referee and the browser's room replay against one another.
+import { secretOf } from "../src/race.wac";
 import { Check } from "./check.wac";
 import { Match, COUNT_MS, PLAYING, DONE } from "../server/match.wac";
 import { RoomView } from "../web/room.wac";
@@ -7,9 +8,10 @@ import { recordedScore } from "../web/lines.wac";
 export string test_room_zen_roundtrip() {
   Check t = Check.create();
   for (i32 seats in [2, 8]) {
-    Match m = Match.create(7);
+    Match m = Match.create(secretOf(7));
     for (i32 i = 0; i < seats; i++) { m.join("p\{i}", "", "t\{i}"); }
-    m.handicap(0, 7);
+    // Every level at once, but for seat 1 at none; the snapshot below comes back with each seat's.
+    for (i32 i = 0; i < seats; i++) { m.lucky(i, i == 1 ? 0.0 : 2.0 - 0.5 * i as f64); }
     m.start(0 as i64);
     i64 now = COUNT_MS;
     m.tick(now);
@@ -24,11 +26,11 @@ export string test_room_zen_roundtrip() {
         auto b = live.seats.get(i);
         if (i == 0) {
           // Local preview precedes the server's acknowledgement and timestamp.
-          i32 piece = m.pieceAt(n - 1);
+          i32 piece = a.piece;
           auto p = b.board.placements(piece)[0];
           b.played(n, piece, p.grid, p.row, p.col, 1.0);
         }
-        t.ok(m.move(i, n, i % 3, now) == "", "legal move");
+        t.ok(m.move(i, n, i % 3, a.piece, now) == "", "legal move");
         for (i32 j = 0; j < m.out.len(); j++) { live.hear(m.out.get(j), now as~ f64); }
         m.out.clear();
         t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
@@ -57,7 +59,7 @@ export string test_room_zen_roundtrip() {
 
 export string test_negative_lead_and_hold() {
   Check t = Check.create();
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("a", "", "a");
   m.join("b", "", "b");
   m.start(0 as i64);
@@ -94,7 +96,7 @@ export string test_negative_lead_and_hold() {
 
 export string test_floor_for_final_places() {
   Check t = Check.create();
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("a", "", "a");
   m.join("b", "", "b");
   m.start(0 as i64);
@@ -114,15 +116,14 @@ export string test_floor_for_final_places() {
 }
 
 /** Seats with these full scores, each reached a second after the one before, all topped out: their places. */
-i32[] placesOf(f64[] full, f64[] handicaps) {
-  Match m = Match.create(7);
+i32[] placesOf(f64[] full) {
+  Match m = Match.create(secretOf(7));
   for (i32 i = 0; i < full.len(); i++) { m.join("p", "", "p\{i}"); }
   m.start(0 as i64);
   m.tick(COUNT_MS);
   for (i32 i = 0; i < full.len(); i++) {
     auto s = m.seats.get(i);
     s.credit = full[i];
-    s.handicap = handicaps[i];
     s.scoredAt = (i as i64) * (1000 as i64);
     s.over = true;
   }
@@ -132,15 +133,12 @@ i32[] placesOf(f64[] full, f64[] handicaps) {
 
 export string test_ties_at_zero_go_by_full_score() {
   Check t = Check.create();
-  f64[] even = [1.0, 1.0, 1.0];
-  i32[] p = placesOf([-6214.0, 40.0, -6134.0], even);
+  i32[] p = placesOf([-6214.0, 40.0, -6134.0]);
   t.ok(p[1] == 1 && p[2] == 2 && p[0] == 3, "above zero first, then by how far below");
-  p = placesOf([-6134.0, -6000.0, -6134.0], even);
+  p = placesOf([-6134.0, -6000.0, -6134.0]);
   t.ok(p[1] == 1 && p[0] == 2 && p[2] == 3, "the same full score: the sooner first");
-  p = placesOf([-6134.0, -6214.0, -7000.0], [2.0, 1.0, 1.0]);
-  t.ok(p[1] == 1 && p[2] == 2 && p[0] == 3, "full scores are as shown, handicap and all");
   // While someone left can still play, a tie at zero stands as it was reached.
-  Match m = Match.create(7);
+  Match m = Match.create(secretOf(7));
   m.join("a", "", "a");
   m.join("b", "", "b");
   m.start(0 as i64);

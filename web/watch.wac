@@ -9,6 +9,7 @@
 
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site } from "web";
 import { Result, Ticket, Vec } from "core";
+import { luckText } from "../src/luck.wac";
 import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, renderPreview, thousands } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
 
@@ -252,7 +253,7 @@ export async i32 main(Page page) {
       string who = "";
       for (i32 i = 0; i < room.seats.len(); i++) {
         if (!room.seats.get(i).here) { continue; }
-        who += (who.len() > 0 ? " · " : "") + nameOf(room.seats.get(i)) + (room.seats.get(i).handicap != 1.0 ? " " + room.seats.get(i).scaled() : "");
+        who += (who.len() > 0 ? " · " : "") + nameOf(room.seats.get(i)) + (room.seats.get(i).luck != 0.0 ? " (luck " + luckText(room.seats.get(i).luck) + ")" : "");
       }
       // Between matches the last one's boards go: the next is drawn afresh, for whoever is in it.
       if (tiles.len() > 0) {
@@ -306,7 +307,7 @@ export async i32 main(Page page) {
         names[i].text(nameOf(r));
         names[i].attr("style", "color: " + RACE_COLOURS[i % RACE_COLOURS.len()]);
         statuses[i].attr("class", r.place > 0 ? "status place" : "status");
-        statuses[i].text((r.handicap != 1.0 ? r.scaled() + " · " : "") + (r.place > 0 ? "\{ordinal(r.place)} place" : ("\{r.board.linesCleared} lines" + (r.over ? " · topped out" : (r.here ? "" : " · away")))));
+        statuses[i].text((r.place > 0 ? "\{ordinal(r.place)} place" : ("\{r.board.linesCleared} lines" + (r.over ? " · topped out" : (r.here ? "" : " · away")))) + r.lucky());
       }
     }
 
