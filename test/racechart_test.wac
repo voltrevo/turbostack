@@ -1,0 +1,112 @@
+import { Check } from "./check.wac";
+import { Heights, chartWords, softened, spread, tickStep } from "../web/racechart.wac";
+import { Rival, RoomView } from "../web/room.wac";
+import { Vec } from "core";
+
+Vec<f64> vec(f64[] of) {
+  Vec<f64> out = Vec.create();
+  for (f64 v in of) { out.push(v); }
+  return out;
+}
+
+bool near(f64 a, f64 b) { return a - b < 0.001 && b - a < 0.001; }
+
+/** Every line ends at the score now, wherever its last move was, and starts at zero. */
+export string test_ends_at_the_score_now() {
+  Check t = Check.create();
+  for (f64 end in [3000.1, 3500.0, 9000.0, 60000.0, 600000.0]) {
+    f64[] line = softened(vec([100.0, 900.0, -4200.0]), vec([1000.0, 2000.0, 3000.0]), end, 60);
+    t.ok(line.len() == 60, "as many as asked for");
+    t.ok(near(line[59], -4200.0), "the last is the score now, at \{end}: \{line[59]}");
+    t.ok(near(line[0], 0.0), "the first is 0");
+    for (f64 v in line) { t.ok(v < 900.001 && v > -4200.001, "never past what was scored: \{v}"); }
+  }
+  // A clock the server has moved back, or a move later than the page's clock, is no trouble.
+  f64[] odd = softened(vec([100.0, 200.0, 300.0]), vec([2000.0, 1500.0, 9000.0]), 5000.0, 20);
+  t.ok(near(odd[19], 300.0), "moves out of order still end at the score");
+  for (f64 v in odd) { t.ok(v > -0.001 && v < 300.001, "and stay between scores: \{v}"); }
+  for (f64 v in softened(vec(f64[]()), vec(f64[]()), 5000.0, 10)) { t.ok(v == 0.0, "nothing scored is flat"); }
+  t.ok(near(softened(vec([50.0]), vec([0.0]), 0.0, 5)[4], 50.0), "at the very start");
+  return t.report();
+}
+
+/** A steady score stays itself, a jump is centred where it happened, and jitter shrinks. */
+export string test_softening() {
+  Check t = Check.create();
+  f64[] step = softened(vec([1000.0]), vec([30000.0]), 60000.0, 61);
+  t.ok(near(step[30], 500.0), "half way up where it happened: \{step[30]}");
+  t.ok(near(step[27], 0.0) && near(step[33], 1000.0), "over within a few seconds");
+  Vec<f64> jumpy = Vec.create();
+  Vec<f64> times = Vec.create();
+  for (i32 i = 0; i < 120; i++) { jumpy.push(i % 2 == 0 ? 900.0 : 1100.0); times.push(500.0 * (i as f64)); }
+  f64[] calm = softened(jumpy, times, 60000.0, 61);
+  for (i32 k = 5; k < 55; k++) { t.ok(calm[k] > 950.0 && calm[k] < 1050.0, "jitter shrinks: \{calm[k]}"); }
+  return t.report();
+}
+
+/** Higher scores are always higher up, those below zero in their narrow band. */
+export string test_heights() {
+  Check t = Check.create();
+  for (f64 most in [0.0, 300.0, 5000.0, 90000.0]) {
+    Heights h = Heights.over(10.0, 110.0, most);
+    f64 above = 1000.0;
+    for (f64 v in [-90000.0, -7700.0, -5400.0, -1500.0, -300.0, 0.0, 250.0, 1000.0, 5000.0, 90000.0]) {
+      t.ok(h.of(v) < above, "\{v} is above anything less, up to \{most}");
+      above = h.of(v);
+      if (v < 0.0) { t.ok(h.of(v) > h.zero && h.of(v) < h.floor, "\{v} is in the band"); }
+    }
+    t.ok(h.of(most) >= 10.0 - 0.001, "the best is on the chart");
+    if (most >= 1000.0) { t.ok(h.zero - h.top > 3.0 * (h.floor - h.zero), "most of the height is above zero"); }
+    t.ok(h.zero - h.top >= h.floor - h.zero - 0.001, "never less than half of it");
+    t.ok(h.of(-5400.0) - h.of(-1500.0) > 5.0, "two far down are told apart");
+  }
+  t.ok(tickStep(1000.0, 2) == 500 && tickStep(5200.0, 2) == 2000 && tickStep(14000.0, 4) == 5000, "round steps");
+  for (f64 most in [1000.0, 1999.0, 3000.0, 7777.0, 45000.0]) {
+    for (i32 n in [2, 4]) { t.ok(most / (tickStep(most, n) as f64) < ((n + 1) as f64), "no more lines than asked for"); }
+  }
+  return t.report();
+}
+
+/** Names never overlap, stay on the chart, in order, and do not move without need. */
+export string test_names_apart() {
+  Check t = Check.create();
+  f64[][] wants = [[50.0], [10.0, 40.0, 90.0], [95.0, 95.0, 95.0, 95.0, 96.0, 97.0, 98.0, 99.0],
+                   [6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0], [10.0, 50.0, 51.0, 52.0, 90.0], [7.0, 8.0, 60.0, 61.0, 98.0, 99.0]];
+  for (f64[] want in wants) {
+    f64[] put = spread(want, 12.0, 6.0, 99.0);
+    for (i32 i = 0; i < put.len(); i++) {
+      t.ok(put[i] >= 6.0 - 0.001 && put[i] <= 99.001, "on the chart: \{put[i]}");
+      if (i > 0) { t.ok(put[i] - put[i - 1] >= 12.0 - 0.001, "apart: \{put[i - 1]} and \{put[i]}"); }
+    }
+  }
+  f64[] still = spread([10.0, 40.0, 90.0], 12.0, 6.0, 99.0);
+  t.ok(near(still[0], 10.0) && near(still[1], 40.0) && near(still[2], 90.0), "left where they were wanted");
+  f64[] close = spread([10.0, 50.0, 51.0, 52.0, 90.0], 12.0, 6.0, 99.0);
+  t.ok(near(close[2], 51.0) && near(close[1], 39.0) && near(close[0], 10.0), "moved apart about the middle");
+  return t.report();
+}
+
+/** Its words say everyone's place and score in order, and who has stopped: a place already taken comes first. */
+export string test_in_words() {
+  Check t = Check.create();
+  RoomView room = RoomView.watching();
+  f64[] scores = [-5400.0, 700.0, -1500.0, -7740.0, 900.0, -1500.0];
+  for (i32 i = 0; i < 6; i++) {
+    Rival r = Rival.named(null, "P\{i}", true);
+    r.heard(1, 0, 0x0660, 17, 0, 1000.0 + 100.0 * (i as f64), scores[i]);
+    room.seats.push(r);
+  }
+  // Seat 3 topped out and has first place all the same, taken before.
+  Rival first = room.seats.get(3);
+  first.place = 1;
+  Rival out = room.seats.get(0);
+  out.over = true;
+  i32[] order = room.ranked();
+  i32[] want = [3, 4, 1, 2, 5, 0];
+  t.ok(order.len() == 6, "everyone once");
+  for (i32 i = 0; i < 6; i++) { t.ok(order[i] == want[i], "\{want[i]} at \{i}: \{order[i]}"); }
+  room.you = 1;
+  t.ok(chartWords(room, order) == "Scores so far: 1st P3, -7,740, finished; 2nd P4, 900; 3rd you, 700; 4th P2, -1,500; 5th P5, -1,500; 6th P0, -5,400, topped out",
+       "in words: " + chartWords(room, order));
+  return t.report();
+}

@@ -1,0 +1,324 @@
+// The chart of a room's match while it is played (`web/game.wac`): a line for each player, their score from the start
+// of the match to now, you in thick cream over the rest, and at each line's end its player's place and name.
+//
+// Scores above zero have most of the height. Those below it share a narrow band under the zero line, squashed more the
+// lower they are (`Heights`), so one player far down leaves the others' lines readable and still ends below the rest.
+
+import { Element } from "web";
+import { Vec } from "core";
+import { RACE_COLOURS, ordinal, px, svgPart, thousands } from "./draw.wac";
+import { Rival, RoomView, nameOf } from "./room.wac";
+
+/** Your own line and name. */
+static string YOURS = "#faf3df";
+/**
+ * How much of the height scores below zero have: the first once anyone has reached `LEAST_TOP`, up to the second while
+ * nobody has been above zero, when the rest would stand empty. And the score drawn half way down it.
+ */
+static f64 BAND = 0.2;
+static f64 WIDEST = 0.5;
+static f64 HALFWAY = 2500.0;
+/** The least score at the top, so the first few hundred points of a match do not fill the chart. */
+static f64 LEAST_TOP = 1000.0;
+/** How far either side of a moment its score is averaged over, in ms, at the least. */
+static f64 REACH = 1200.0;
+/**
+ * No more often than this, in ms, however many moves there are, unless the places change: those are on the boards too, and
+ * have to agree. And when nobody moves, this often, as time still does.
+ */
+static f64 SOONEST = 250.0;
+static f64 LATEST = 1000.0;
+
+/**
+ * A score's line, as `n` values from the start to `end`, evenly spaced: `scores[i]` is the score from `times[i]` on,
+ * and it is 0 before the first. Each value is the average of the time around it, as far ahead as behind, so peaks stay
+ * where they were; there is less and less of that near both ends, so the first is 0 and the last the score now.
+ */
+export f64[] softened(Vec<f64> scores, Vec<f64> times, f64 end, i32 n) {
+  f64[] out = f64[].filled(n, 0.0);
+  i32 count = scores.len();
+  if (count == 0 || n < 2) { return out; }
+  f64 last = scores.get(count - 1);
+  out[n - 1] = last;
+  if (end <= 0.0) { return out; }
+  // The score added up over time as far as each move, which makes any stretch's average one subtraction.
+  f64[] at = f64[].filled(count, 0.0);
+  f64[] sum = f64[].filled(count, 0.0);
+  for (i32 i = 0; i < count; i++) {
+    f64 t = times.get(i);
+    f64 before = i > 0 ? at[i - 1] : 0.0;
+    at[i] = t < before ? before : (t > end ? end : t);
+    if (i > 0) { sum[i] = sum[i - 1] + scores.get(i - 1) * (at[i] - before); }
+  }
+  f64 step = end / ((n - 1) as f64);
+  f64 reach = step > REACH ? step : REACH;
+  i32 low = -1;
+  i32 high = -1;
+  for (i32 k = 1; k < n - 1; k++) {
+    f64 t = step * (k as f64);
+    f64 r = reach < t ? reach : t;
+    if (end - t < r) { r = end - t; }
+    while (low + 1 < count && at[low + 1] <= t - r) { low++; }
+    while (high + 1 < count && at[high + 1] <= t + r) { high++; }
+    f64 from = low < 0 ? 0.0 : sum[low] + scores.get(low) * (t - r - at[low]);
+    f64 to = high < 0 ? 0.0 : sum[high] + scores.get(high) * (t + r - at[high]);
+    out[k] = (to - from) / (2.0 * r);
+  }
+  return out;
+}
+
+/** Where scores are drawn: `most` at `top`, zero at `zero`, and everything below that above `floor`. */
+export struct Heights {
+  f64 top;
+  f64 zero;
+  f64 floor;
+  f64 most;
+
+  Heights over(f64 top, f64 floor, f64 most) {
+    f64 spare = most < LEAST_TOP ? 1.0 - most / LEAST_TOP : 0.0;
+    return Heights(top, floor - (floor - top) * (BAND + (WIDEST - BAND) * spare), floor, most > LEAST_TOP ? most : LEAST_TOP);
+  }
+
+  f64 of(this, f64 score) {
+    if (score >= 0.0) { return this.zero - (this.zero - this.top) * (score / this.most); }
+    f64 down = 0.0 - score;
+    return this.zero + (this.floor - this.zero) * (down / (down + HALFWAY));
+  }
+}
+
+/** The gap between lines across the chart: 1, 2 or 5 and noughts, with at most `n` of them up to `most`. */
+export i32 tickStep(f64 most, i32 n) {
+  i32 tens = 100;
+  while (true) {
+    for (i32 by in [1, 2, 5]) { if ((tens * by) as f64 * ((n + 1) as f64) > most) { return tens * by; } }
+    tens *= 10;
+  }
+  return tens;
+}
+
+/**
+ * Where to put labels wanted at `want`, which go down in order, each at least `gap` under the one above and all between
+ * `low` and `high`: those that would touch are moved apart about where they were wanted, and the rest stay.
+ */
+export f64[] spread(f64[] want, f64 gap, f64 low, f64 high) {
+  i32 n = want.len();
+  // Take the gaps out, and what is left has only to stay in order: runs out of order settle on their average.
+  f64[] mean = f64[].filled(n, 0.0);
+  i32[] size = i32[].filled(n, 0);
+  i32 runs = 0;
+  for (i32 i = 0; i < n; i++) {
+    mean[runs] = want[i] - gap * (i as f64);
+    size[runs] = 1;
+    runs++;
+    while (runs > 1 && mean[runs - 2] > mean[runs - 1]) {
+      f64 a = size[runs - 2] as f64;
+      f64 b = size[runs - 1] as f64;
+      mean[runs - 2] = (mean[runs - 2] * a + mean[runs - 1] * b) / (a + b);
+      size[runs - 2] += size[runs - 1];
+      runs--;
+    }
+  }
+  f64[] out = f64[].filled(n, 0.0);
+  f64 most = high - gap * ((n - 1) as f64);
+  i32 i = 0;
+  for (i32 r = 0; r < runs; r++) {
+    f64 at = mean[r] > most ? most : mean[r];
+    if (at < low) { at = low; }
+    for (i32 k = 0; k < size[r]; k++) {
+      out[i] = at + gap * (i as f64);
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The chart in words: everyone's place, score, and whether they are still playing. */
+export string chartWords(RoomView room, i32[] order) {
+  string out = "Scores so far";
+  for (i32 x = 0; x < order.len(); x++) {
+    Rival r = room.seats.get(order[x]);
+    out += (x == 0 ? ": " : "; ") + "\{ordinal(x + 1)} " + (order[x] == room.you ? "you" : nameOf(r)) + ", \{thousands(r.shown())}"
+         + (r.place > 0 ? ", finished" : (r.over ? ", topped out" : (r.here ? "" : ", away")));
+  }
+  return out;
+}
+
+/** The chart on the page. */
+export struct RaceChart {
+  Element box;
+  Element svg;
+  /** Its size, in the page's pixels. */
+  f64 w;
+  f64 h;
+  /** What is drawn, by seat: made again when who is in the room changes, and otherwise only moved. */
+  i32 seats;
+  i32 you;
+  Element[] lines;
+  Element[] stubs;
+  Element[] dots;
+  Element[] names;
+  Element ground;
+  Element[] ticks;
+  Element[] tickWords;
+  /** When it was last drawn, how many moves had been made, everyone's order then, and what else was drawn. */
+  f64 drawnAt;
+  i32 moves;
+  i32[] order;
+  string words;
+  bool stale;
+
+  RaceChart into(Element box) {
+    box.attr("role", "img");
+    Element svg = box.append("svg");
+    svg.attr("aria-hidden", "true");
+    return RaceChart(box, svg, 0.0, 0.0, 0, -1, Element[](), Element[](), Element[](), Element[](), svg, Element[](), Element[](), 0.0, 0, i32[](), "", true);
+  }
+
+  void sized(this, f64 w, f64 h) {
+    this.w = w;
+    this.h = h;
+    this.stale = true;
+  }
+
+  /** Everything in it, for `n` seats, yours over the rest. */
+  void build(this, i32 n, i32 you) {
+    while (this.svg.kids.len() > 0) { this.svg.kidAt(0).remove(); }
+    for (Element e in this.names) { e.remove(); }
+    this.seats = n;
+    this.you = you;
+    this.ground = svgPart(this.svg, "rect", ["x", "0", "fill", "rgba(232,236,241,.05)"]);
+    this.ticks = Element[].filled(5, this.svg);
+    this.tickWords = Element[].filled(5, this.svg);
+    for (i32 i = 0; i < 5; i++) { this.ticks[i] = svgPart(this.svg, "line", ["x1", "0", "stroke", i == 0 ? "#6d7780" : "rgba(232,236,241,.14)"]); }
+    this.lines = Element[].filled(n, this.svg);
+    this.stubs = Element[].filled(n, this.svg);
+    this.dots = Element[].filled(n, this.svg);
+    this.names = Element[].filled(n, this.svg);
+    for (i32 x = 1; x <= n; x++) {
+      // Your seat last.
+      i32 seat = you < 0 ? x - 1 : (you + x) % n;
+      bool mine = seat == you;
+      string colour = mine ? YOURS : RACE_COLOURS[seat % RACE_COLOURS.len()];
+      this.lines[seat] = svgPart(this.svg, "polyline", ["fill", "none", "stroke", colour, "stroke-width", mine ? "3.5" : "1.6", "stroke-linejoin", "round", "stroke-linecap", "round"]);
+      this.stubs[seat] = svgPart(this.svg, "polyline", ["fill", "none", "stroke", colour, "stroke-width", "1", "stroke-opacity", ".6"]);
+      this.dots[seat] = svgPart(this.svg, "circle", ["r", mine ? "4.5" : "3", "fill", colour]);
+      this.names[seat] = this.box.append("span");
+      if (mine) { this.names[seat].attr("class", "you"); }
+    }
+    for (i32 i = 0; i < 5; i++) { this.tickWords[i] = svgPart(this.svg, "text", ["x", "7", "fill", "#a9b0b5", "font-size", "10"]); }
+  }
+
+  /** Drawn at the page's time `now` and the match's `ms`, if it is time to: whether it was. `order` is everyone, best first. */
+  bool draw(this, RoomView room, i32[] order, f64 ms, f64 now) {
+    i32 n = room.seats.len();
+    if (n == 0 || this.w < 40.0 || this.h < 40.0) { return false; }
+    i32 moves = 0;
+    for (i32 i = 0; i < n; i++) { moves += room.seats.get(i).count; }
+    bool moved = order.len() != this.order.len();
+    for (i32 x = 0; x < order.len() && !moved; x++) { moved = order[x] != this.order[x]; }
+    f64 since = now - this.drawnAt;
+    if (!this.stale && !moved && since >= 0.0 && since < (moves == this.moves ? LATEST : SOONEST)) { return false; }
+    this.drawnAt = now;
+    this.moves = moves;
+    this.order = order;
+    this.stale = false;
+    if (n != this.seats || room.you != this.you) { this.build(n, room.you); }
+
+    bool large = this.w >= 400.0 && this.h >= 190.0;
+    f64 line = large ? 16.0 : 12.0;
+    this.box.attr("class", large ? "racechart large" : "racechart");
+    f64 top = 9.0;
+    f64 floor = this.h - 8.0;
+    // The names' column: as wide as the longest is likely to be, and never so wide that it takes the chart's.
+    i32 longest = 0;
+    for (i32 i = 0; i < n; i++) {
+      i32 chars = i == room.you ? 3 : nameOf(room.seats.get(i)).len();
+      if (chars > longest) { longest = chars; }
+    }
+    f64 column = 16.0 + (large ? 8.0 : 6.6) * ((longest + 2) as f64);
+    if (column > this.w * 0.36) { column = this.w * 0.36; }
+    f64 right = this.w - column - 18.0;
+    f64 left = 5.0;
+    f64 span = ms > 1.0 ? ms : 1.0;
+    i32 points = ((right - left) / 3.0) as~ i32;
+    points = points < 20 ? 20 : (points > 150 ? 150 : points);
+
+    // Each line over its own part of the match: one that has stopped ends at its last move.
+    f64[] ends = f64[].filled(n, span);
+    f64[][] values = f64[][].filled(n, f64[]());
+    i32[] many = i32[].filled(n, points);
+    f64 most = 0.0;
+    for (i32 i = 0; i < n; i++) {
+      Rival r = room.seats.get(i);
+      if ((r.over || r.place > 0) && r.count > 0) {
+        f64 stop = r.times.get(r.count - 1);
+        ends[i] = stop < span ? stop : span;
+        many[i] = 2 + (((points - 2) as f64) * ends[i] / span) as~ i32;
+      }
+      values[i] = softened(r.scores, r.times, ends[i], many[i]);
+      for (f64 v in values[i]) { if (v > most) { most = v; } }
+    }
+    Heights heights = Heights.over(top, floor, most);
+    this.ground.attr("y", px(heights.zero));
+    this.ground.attr("width", px(this.w));
+    this.ground.attr("height", px(this.h - heights.zero));
+    i32 step = tickStep(heights.most, large ? 4 : 2);
+    for (i32 i = 0; i < 5; i++) {
+      f64 y = heights.of((step * i) as f64);
+      bool shown = y >= top - 0.5;
+      this.ticks[i].attr("y1", px(y));
+      this.ticks[i].attr("y2", px(y));
+      this.ticks[i].attr("x2", shown ? px(right) : "0");
+      this.tickWords[i].attr("y", px(y - 3.0));
+      this.tickWords[i].text(i > 0 && y >= 14.0 ? thousands(step * i) : "");
+    }
+
+    f64[] endY = f64[].filled(n, heights.zero);
+    for (i32 i = 0; i < n; i++) {
+      f64 wide = (right - left) * ends[i] / span / ((many[i] - 1) as f64);
+      Vec<string> path = Vec.create();
+      for (i32 k = 0; k < many[i]; k++) {
+        endY[i] = heights.of(values[i][k]);
+        path.push(px(left + wide * (k as f64)) + "," + px(endY[i]));
+      }
+      string text = "";
+      for (i32 k = 0; k < path.len(); k++) { text += (k > 0 ? " " : "") + path.get(k); }
+      this.lines[i].attr("points", text);
+    }
+
+    // The names down the side, in the order the lines end in, and by place where two end together.
+    i32[] down = i32[].filled(n, 0);
+    for (i32 x = 0; x < n; x++) {
+      i32 at = x;
+      while (at > 0 && endY[down[at - 1]] > endY[order[x]]) {
+        down[at] = down[at - 1];
+        at--;
+      }
+      down[at] = order[x];
+    }
+    f64[] want = f64[].filled(n, 0.0);
+    for (i32 x = 0; x < n; x++) { want[x] = endY[down[x]]; }
+    f64 gap = (this.h - line - 2.0) / ((n > 1 ? n - 1 : 1) as f64);
+    f64[] put = spread(want, gap < line ? gap : line, line / 2.0 + 1.0, this.h - line / 2.0 - 1.0);
+    for (i32 x = 0; x < n; x++) {
+      i32 seat = down[x];
+      f64 y = want[x];
+      f64 end = left + (right - left) * ends[seat] / span;
+      this.dots[seat].attr("cx", px(end));
+      this.dots[seat].attr("cy", px(y));
+      bool stopped = ends[seat] < span;
+      this.stubs[seat].attr("points", "\{px(end)},\{px(y)} \{px(right + 5.0)},\{px(y)} \{px(right + 14.0)},\{px(put[x])}");
+      this.stubs[seat].attr("stroke-dasharray", stopped ? "2 3" : "none");
+      this.names[seat].attr("style", "left: \{px(right + 17.0)}px; top: \{px(put[x] - line / 2.0)}px");
+    }
+    for (i32 x = 0; x < n; x++) {
+      this.names[order[x]].text("\{x + 1} " + (order[x] == room.you ? "You" : nameOf(room.seats.get(order[x]))));
+    }
+    string words = chartWords(room, order);
+    if (words != this.words) {
+      this.words = words;
+      this.box.attr("aria-label", words);
+    }
+    return true;
+  }
+}

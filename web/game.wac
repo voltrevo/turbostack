@@ -104,6 +104,7 @@ import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
 import { LUCK_MOST, betterOfTwo, dealBy, luckDown, luckFrom, luckKind, luckNumber, luckSaid, luckSlid, luckStep, luckOdds, luckText, luckUp, oddsOf, chanceOf, pieceWorths, sharesOf } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
+import { RaceChart } from "./racechart.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
 import { RATE, landing, tick, clearing, bell, droop, fall, win, music } from "./sounds.wac";
@@ -1346,8 +1347,10 @@ static string STYLE = """
      now is said in the board's red zone; the others' boards are a strip under it, or beside it on a wide screen. One
      medal, for the place being raced for, sits on the corner of whoever leads for it and moves when that changes;
      every other board carries only its place as a number. Every size here is worked out from the screen's, so the
-     medal can be put on a board by naming the board (`--i` and its column and row), with nothing measured. */
-  .zoneline, .zonebar, .mychip, .raceline, .medal, .rival .rank, .actions .icon, .actions .racemenu { display: none; }
+     medal can be put on a board by naming the board (`--i` and its column and row), with nothing measured.
+     The chart of everyone's scores (`web/racechart.wac`) goes under the others' boards, or beside the one there is on a
+     tall screen; with more than one there, where they would be too small to read, it takes their place. */
+  .zoneline, .zonebar, .mychip, .raceline, .racechart, .medal, .rival .rank, .actions .icon, .actions .racemenu { display: none; }
   .shell.race nav.top, .shell.race .tabs, .race .hud, .race .match, .race .piece, .race .quick, .shell.race .boardcol .help,
   .race .view-title, .race .panel > :not(.rivalcard), .race .rivalcard h2, .race .rivalcard .note, .race .placecue,
   .race .actions .word { display: none; }
@@ -1364,7 +1367,9 @@ static string STYLE = """
     --by: calc(8px + var(--st));
     --gap: 8px; --lab: 0px;
     --x0: 18px; --y0: calc(var(--by) + var(--bh) + var(--tug) + 16px);
-    --tw: min((var(--H) - var(--bh) - var(--tug) - 48px) / 1.6, (100vw - 96px - (var(--n) - 1) * 8px) / var(--n));
+    --tw: calc((var(--H) - var(--bh) - var(--tug) - 48px) / 1.6);
+    --cx: calc(var(--x0) + var(--tw) + 10px); --cy: var(--y0);
+    --cw: calc(100vw - var(--cx) - 78px); --ch: calc(var(--tw) * 1.6);
   }
   .shell.race .boardwrap { position: absolute; left: var(--bx); top: var(--by); margin: 0; }
   .shell.race .boardwrap canvas.board { height: var(--bh); min-height: 0; }
@@ -1386,6 +1391,13 @@ static string STYLE = """
                   background: #d6ccb2; color: #242d33; box-shadow: 0 0 0 2px #3d484c; text-align: center; pointer-events: none;
                   font: 800 20px/28px RallyDisplay, sans-serif; }
   .race .mychip.hidden { display: none; }
+  .shell.race:not(.watching) .racechart { display: block; position: absolute; left: var(--cx); top: var(--cy); width: var(--cw); height: var(--ch);
+    border-radius: 8px; background: #242d33; box-shadow: 0 0 0 2px #3d484c; overflow: hidden; }
+  .racechart svg { display: block; width: 100%; height: 100%; }
+  .racechart span { position: absolute; right: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d6d9da;
+                    font-size: 11px; line-height: 12px; font-weight: 600; }
+  .racechart.large span { font-size: 13px; line-height: 16px; }
+  .racechart .you { color: #faf3df; font-weight: 800; }
   .race .rival, .race .medal { --c: var(--i); --r: 0; }
   .race .rival { position: absolute; display: block; width: var(--tw); opacity: 1;
                  left: calc(var(--x0) + var(--c) * (var(--tw) + var(--gap)));
@@ -1435,7 +1447,11 @@ static string STYLE = """
                              padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px; box-shadow: 0 2px 12px rgb(0 0 0 / .3); }
   .shell.race.menu .tabs { display: flex; position: fixed; z-index: 9; left: 0; right: 0; bottom: 0; width: auto; background: var(--bg);
                            padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -2px 12px rgb(0 0 0 / .3); }
-  /* A screen wider than a board and its strip: the board the screen's height, the others in rows beside it. */
+  @media (max-aspect-ratio: 899/1000) {
+    .shell.race.many:not(.watching) .layout { --cx: var(--x0); --ch: calc(var(--H) + var(--st) - var(--y0) - 10px); }
+    .shell.race.many:not(.watching) .rival, .shell.race.many:not(.watching) .medal:not(.me) { display: none; }
+  }
+  /* A screen wider than a board and its strip: the board the screen's height, the others in a row beside it. */
   @media (min-aspect-ratio: 9/10) {
     .shell.race .layout {
       --bh: calc(var(--H) - 16px - var(--tug));
@@ -1444,9 +1460,10 @@ static string STYLE = """
       --px: calc(var(--bx) + var(--bw) + 24px);
       --gap: 12px; --lab: 30px; --x0: var(--px); --y0: calc(var(--by) + 58px);
       --aw: var(--pw); --ah: calc(var(--H) - 136px);
-      --tw: min(240px, (var(--aw) - (var(--kw) - 1) * 12px) / var(--kw), (var(--ah) - var(--jw) * 30px) / var(--jw) / 1.6);
+      --tw: min(240px, (var(--aw) - (var(--n) - 1) * 12px) / var(--n), (var(--ah) * .45 - 30px) / 1.6);
+      --cx: var(--px); --cy: calc(var(--y0) + var(--tw) * 1.6 + 30px);
+      --cw: var(--aw); --ch: calc(var(--ah) - var(--tw) * 1.6 - 30px);
     }
-    .race .rival, .race .medal { --c: var(--cw); --r: var(--rw); }
     .race .zoneline, .race .zonebar { display: none; }
     .race .raceline { display: flex; position: absolute; left: var(--px); top: var(--by); width: var(--pw); }
     .race .raceline .say { font-size: clamp(15px, 1.3vw, 20px); }
@@ -1456,6 +1473,8 @@ static string STYLE = """
   }
   @media (min-aspect-ratio: 9/10) and (max-height: 480px) {
     .shell.race .layout { --aw: calc(var(--pw) - 64px); --ah: calc(var(--H) - 74px); }
+    /* The boards are too narrow here for a name and a score, and the chart says the scores. */
+    .race:not(.watching) .rival div span.score { display: none; }
     .shell.race .actions button { left: calc(var(--px) + var(--pw) - 52px); top: var(--y0); }
     .shell.race .actions button.racemenu { top: calc(var(--y0) + 58px); }
   }
@@ -1924,6 +1943,15 @@ export async i32 main(Page page) {
   raceFill.attr("class", "bar");
   raceFill = raceFill.append("div");
   raceFill.attr("class", "fill");
+  // Everyone's score so far, beside the board or under it.
+  Element chartBox = layout.append("div");
+  chartBox.attr("class", "racechart");
+  RaceChart chart = RaceChart.into(chartBox);
+  chartBox.on("resize", Listen.none(), (ElementEvent e) => {
+    f64 ratio = parseNumber(e.value);
+    f64 dense = ratio > 0.0 ? ratio : 1.0;
+    chart.sized((e.x as f64) / dense, (e.y as f64) / dense);
+  });
   Element medal = layout.append("div");
   medal.attr("class", "medal hidden");
   Element medalFace = medal.append("span");
@@ -2372,7 +2400,7 @@ export async i32 main(Page page) {
   string shellShown = "";
   string medalShown = "";
   string raceShown = "";
-  i32[] raceCols = [1, 1, 1];
+  i32[] raceCols = [1, 1];
   Element[] rivalScores = Element[]();
   Element[] rivalStatus = Element[]();
   i32[] rivalSeats = i32[]();
@@ -4003,18 +4031,17 @@ export async i32 main(Page page) {
         rivalTiles = Element[].filled(rivalSeats.len(), rivalsBox);
         rivalRanks = Element[].filled(rivalSeats.len(), rivalsBox);
         rivalLooks = string[].filled(rivalSeats.len(), "");
-        // How many to a row in each of the match's layouts (`.race`): beside the board, and with yours finished on a
-        // tall screen and on a wide one. Under the board they are one row.
+        // How many to a row once yours is finished (`.race.watching`), on a tall screen and on a wide one. Until then
+        // they are one row.
         i32 n = rivalSeats.len() > 0 ? rivalSeats.len() : 1;
-        i32 kw = n <= 3 ? n : (n + 1) / 2;
         i32 kp = n <= 1 ? 1 : (n <= 4 ? 2 : 3);
         i32 kv = n <= 4 ? n : (n + 1) / 2;
-        raceCols = [kw, kp, kv];
-        layout.attr("style", "--n: \{n}; --kw: \{kw}; --jw: \{(n + kw - 1) / kw}; --kp: \{kp}; --jp: \{(n + kp - 1) / kp}; --kv: \{kv}; --jv: \{(n + kv - 1) / kv}");
+        raceCols = [kp, kv];
+        layout.attr("style", "--n: \{n}; --kp: \{kp}; --jp: \{(n + kp - 1) / kp}; --kv: \{kv}; --jv: \{(n + kv - 1) / kv}");
         for (i32 x = 0; x < rivalSeats.len(); x++) {
           Rival r = room.seats.get(rivalSeats[x]);
           Element tile = rivalsBox.append("div");
-          tile.attr("style", "--i: \{x}; --cw: \{x % kw}; --rw: \{x / kw}; --cp: \{x % kp}; --rp: \{x / kp}; --cv: \{x % kv}; --rv: \{x / kv}");
+          tile.attr("style", "--i: \{x}; --cp: \{x % kp}; --rp: \{x / kp}; --cv: \{x % kv}; --rv: \{x / kv}");
           rivalTiles[x] = tile;
           rivalCanvases[x] = tile.append("canvas");
           rivalRanks[x] = tile.append("span");
@@ -4025,6 +4052,7 @@ export async i32 main(Page page) {
           rivalStatus[x] = words.append("span");
           r.stale = true;
         }
+        chart.stale = true;
         medalShown = "";
         roomTitle.text("Room \{roomCode} · \{room.seats.len()} players");
         roomNote.text("");
@@ -4071,7 +4099,7 @@ export async i32 main(Page page) {
         i32 rank = 0;
         for (i32 y = 0; y < placing.len(); y++) { if (placing[y] == rivalSeats[x]) { rank = y + 1; } }
         string look = "\{rank} \{r.place} \{r.here} \{rivalSeats[x] == holder}";
-        if (rivalSeats[x] == holder) { medalAt = "--i: \{x}; --cw: \{x % raceCols[0]}; --rw: \{x / raceCols[0]}; --cp: \{x % raceCols[1]}; --rp: \{x / raceCols[1]}; --cv: \{x % raceCols[2]}; --rv: \{x / raceCols[2]}"; }
+        if (rivalSeats[x] == holder) { medalAt = "--i: \{x}; --cp: \{x % raceCols[0]}; --rp: \{x / raceCols[0]}; --cv: \{x % raceCols[1]}; --rv: \{x / raceCols[1]}"; }
         if (look == rivalLooks[x]) { continue; }
         rivalLooks[x] = look;
         rivalTiles[x].attr("class", "rival" + (r.here || r.place > 0 ? "" : " away") + (r.place > 0 ? " placed" : "") + (rivalSeats[x] == holder ? " led" : ""));
@@ -4110,6 +4138,7 @@ export async i32 main(Page page) {
           raceText = (seated ? "You \{thousands(myScore)} · " : "") + medalName(prizeNow) + " " + (holder < 0 ? "Level" : first + " " + gap);
         }
       }
+      if (raceNow == 1) { chart.draw(room, placing, roomMs, now); }
       string raceKey = "\{raceNow} \{raceText} \{(raceShare * 100.0).floor()} \{room.leader >= 0} \{myRank} \{holder == room.you} \{myPlace}";
       if (raceNow > 0 && raceKey != raceShown) {
         raceShown = raceKey;
@@ -4269,7 +4298,7 @@ export async i32 main(Page page) {
         bigClass = room.leader == room.you ? "bigcount win" : "bigcount lose";
       }
     }
-    string shellNow = "shell " + views[view] + (roomOn ? "" : " local") + (raceNow > 0 ? " race" : "") + (raceNow == 2 ? " watching" : "") + (raceNow > 0 && raceMenu ? " menu" : "");
+    string shellNow = "shell " + views[view] + (roomOn ? "" : " local") + (raceNow > 0 ? " race" : "") + (raceNow == 2 ? " watching" : "") + (raceNow > 0 && room.seats.len() > 2 ? " many" : "") + (raceNow > 0 && raceMenu ? " menu" : "");
     if (shellNow != shellShown) {
       shellShown = shellNow;
       main.attr("class", shellNow);
