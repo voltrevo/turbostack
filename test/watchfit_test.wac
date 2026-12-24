@@ -1,0 +1,27 @@
+import { Check } from "./check.wac";
+import { Fit, fitted } from "../web/watchfit.wac";
+
+export string test_watch_fits() {
+  Check t = Check.create();
+  // The room left for the boards on a small, a common, a large and a very large screen.
+  f64[] wide = [980.0, 1216.0, 1824.0, 3648.0];
+  f64[] high = [600.0, 560.0, 850.0, 1700.0];
+  for (i32 s = 0; s < 4; s++) {
+    f64 text = high[s] * 0.036;
+    for (i32 n = 2; n <= 8; n++) {
+      for (i32 name in [3, 24]) {
+        for (f64 part in [1.0, 0.66]) {
+          Fit f = fitted(n, wide[s], high[s] * part, text * 0.9, text, name, 22);
+          string of = "\{n} on \{wide[s]} by \{high[s] * part}, names of \{name}";
+          t.ok(f.board > 0.0 && f.high <= high[s] * part + 0.5, "no taller than its room: " + of);
+          t.ok(f.board / 1.6 + (f.beside ? f.text * 6.0 : 0.0) <= f.wide + 0.5, "no wider than its room: " + of);
+          t.ok(f.wide >= f.text * 5.5, "room for a five-figure score: " + of);
+          t.ok(f.wide * (n as f64) + text * 0.9 * ((n - 1) as f64) <= wide[s] + 0.5, "one row: " + of);
+          t.ok(f.text >= text * 0.8, "words about as large as meant: " + of);
+          t.ok(f.board >= f.wide * 1.6 - 0.5 || f.beside || f.high >= high[s] * part - 0.5, "nothing larger would fit: " + of);
+        }
+      }
+    }
+  }
+  return t.report();
+}
