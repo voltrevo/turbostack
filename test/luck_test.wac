@@ -1,7 +1,7 @@
 import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
-import { LUCK_MOST, LUCK_STEP, ODDS, dealBy, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckText, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
+import { LUCK_MOST, LUCK_STEP, ODDS, betterOfTwo, chanceOf, dealBy, evenOdds, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckText, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
 import { Zen } from "../src/zen.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
@@ -68,6 +68,17 @@ export string test_said() {
   t.ok(luckOf("{\"move\":1}", "luck") == 0.0 && luckOf("{\"luck\":0.3}", "luck") == 0.0, "none said");
   t.ok(luckOf("{\"luck\":-2,\"nextLuck\":0.5}", "nextLuck") == 0.5, "the next one's");
   t.ok(wasLucky("{\"score\":1,\"luckLow\":0,\"luckHigh\":2}") && !wasLucky("{\"score\":1}"), "a game's");
+  return t.report();
+}
+
+export string test_shown_odds() {
+  Check t = Check.create();
+  // Easier pieces: the best comes unless neither draw is it, and between two as good the first is kept.
+  i32[] easier = betterOfTwo([7.0 as~ f32, 6.0 as~ f32, 5.0 as~ f32, 4.0 as~ f32, 3.0 as~ f32, 2.0 as~ f32, 1.0 as~ f32]);
+  t.ok(easier[0] == 13 && easier[1] == 11 && easier[6] == 1, "13 of 49 for the best, 1 for the worst");
+  for (i32 o in betterOfTwo(f32[].filled(PIECE_COUNT, 1.0 as~ f32))) { t.ok(o == 7, "all as good, all as likely"); }
+  t.ok(chanceOf(evenOdds(), 3) == "14%" && chanceOf([1, ODDS], 0) == "<1%" && chanceOf([1, ODDS], 1) == ">99%"
+       && chanceOf([0, 5], 0) == "0%" && chanceOf([0, 5], 1) == "100%", "whole percents, and nothing that can happen is 0");
   return t.report();
 }
 
