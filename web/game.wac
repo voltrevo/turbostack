@@ -3505,7 +3505,7 @@ export async i32 main(Page page) {
       // Both games over with no winner yet: the scores can no longer change, so the higher wins.
       if (winner == 0 && over && aiOver) {
         winner = humanRace.result(aiRace);
-        aiFinish = humanRace.counted() == aiRace.counted() ? "earlier score broke the tie" : "ahead at the end";
+        aiFinish = humanRace.counted() == aiRace.counted() && humanRace.shown() == aiRace.shown() ? "earlier score broke the tie" : "ahead at the end";
       }
       if (winner != 0) {
         if (!over) {
@@ -3876,7 +3876,7 @@ export async i32 main(Page page) {
           }
           string hostName = room.host >= 0 && room.host < room.seats.len() ? nameOf(room.seats.get(room.host)) : "the host";
           string between = room.game > 0 ? "Match \{room.game + 1} is next. Players can join or leave now. " : "Send the others this room's link or its code. ";
-          roomSaid.text("Race score includes the board’s value over the next 100 pieces. Negative scores count as zero for the lead and places. " + (hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
+          roomSaid.text("Race score includes the board’s value over the next 100 pieces. Negative scores count as zero for the lead. " + (hosting ? between + "Start the match once everyone is in: nobody can join while it is on. A handicap multiplies a player's score in the race, from a tenth to ten."
                                 : (room.game > 0 ? "Match \{room.game + 1} is next. " : "") + "Waiting for \{hostName} to start the match."
                                   + (handicapped ? " A handicap multiplies a player's score in the race." : "")));
           roomInvite.text("");
@@ -3975,14 +3975,15 @@ export async i32 main(Page page) {
       } else if (roomOn) {
         title = myPlace > 0 ? "\{ordinal(myPlace)} of \{room.seats.len()}" : "The match is over";
         mood = myPlace == 1 ? "great" : "";
-        i32 zeros = 0;
+        bool level = false;
+        i32 lastShown = 0;
         for (i32 seat in room.ranked()) {
           Rival r = room.seats.get(seat);
-          // As the places were decided: a score below zero counts as zero.
-          said += (said.len() > 0 ? " · " : "") + "\{ordinal(r.place)} \{seat == room.you ? "you" : nameOf(r)} \{thousands(whole(r.counted()))}";
-          if (r.counted() == 0.0) { zeros++; }
+          said += (said.len() > 0 ? " · " : "") + "\{ordinal(r.place)} \{seat == room.you ? "you" : nameOf(r)} \{thousands(r.shown())}";
+          if (r.place > 1 && lastShown == r.shown()) { level = true; }
+          lastShown = r.shown();
         }
-        if (zeros > 1) { said += ". Below zero counts as 0, and ties go to whoever got there first."; }
+        if (level) { said += ". Ties go to whoever got there first."; }
       } else if (aiLevel >= 0 && winner == 0) {
         title = "Topped out";
         said = "The AI plays on. Race target \{thousands(whole(humanRace.counted()))}.";

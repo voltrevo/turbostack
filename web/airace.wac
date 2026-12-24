@@ -21,9 +21,13 @@ export struct RaceSide {
     return raceLead(ms, this.counted(), other.counted(), 1.0);
   }
 
-  /** As in a room, the earlier score breaks ties. A simultaneous tie is a draw. */
+  /**
+   * Who won once both are over. As in a room, full scores decide a tie at zero, and then the earlier score. A
+   * simultaneous tie is a draw.
+   */
   i32 result(this, RaceSide other) {
     if (this.counted() != other.counted()) { return this.counted() > other.counted() ? 1 : -1; }
+    if (this.shown() != other.shown()) { return this.shown() > other.shown() ? 1 : -1; }
     return this.reached == other.reached ? 2 : (this.reached < other.reached ? 1 : -1);
   }
 }

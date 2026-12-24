@@ -23,6 +23,9 @@ export string test_ai_match_counts_board_value() {
   t.ok(human.result(ai) == -1, "raw points cannot beat higher race points");
   ai.placed(z, b, 2000.0);
   t.ok(human.lead(ai, 120000.0) == 0.0 && human.result(ai) == 2, "simultaneous zero tie is a draw");
+  b.score = 180;
+  human.placed(z, b, 3000.0);
+  t.ok(human.lead(ai, 120000.0) == 0.0 && human.shown() == -6134 && human.result(ai) == 1 && ai.result(human) == -1, "full scores decide a tie at zero");
   return t.report();
 }
 
