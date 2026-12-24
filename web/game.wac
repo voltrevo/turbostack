@@ -45,10 +45,10 @@
 // **A match against the AI** (the Mode menu): both play the same pieces, each on their own board, with no timer, and
 // whoever leads by 20 seconds, and keeps that for ten seconds running, wins. A lead is measured in time, at the
 // leader's average pace, using the same Zen #38 scores and zero floor as rooms.
-// Each side's score counts a tetris more for this, so an early lead of a few lines is worth few seconds. The AI chooses as the judge does, looking a piece ahead from its three best, in a
+// Each side's score counts a tetris more for this, so an early lead of a few lines is worth few seconds. The AI is a player of its own (`src/opponent.wac`), not the judge, in a
 // worker of its own so the page never waits for it (`modelWorker`), and places a piece every timer cycle of its NES
-// level, so its difficulty is its level; hints are off. It is told the game goes on and on, whatever it has cleared: the
-// model plays differently near the end of a 130-line game, and a match has no end in lines. When both games are over without a
+// level, so its difficulty is its level; hints are off. It plays as if the game goes on and on, whatever it has cleared:
+// a match has no end in lines. When both games are over without a
 // winner, the higher score wins. A match is not saved to the account to resume, since the AI's game and the clock
 // would not come back with it; its moves are still kept, and shared, marked with the AI's level.
 //
@@ -89,13 +89,14 @@ import { Read, Result, Ticket, Vec } from "core";
 import { Authority, HostFault, Input, Launch, Output, Sys } from "std";
 import { Board, Placement, pieceName, MIN_TOP } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
-import { lookahead } from "../src/lookahead.wac";
 import { SpatialNet } from "../src/spatial.wac";
 import { parseInt, parseNumber, splitOn } from "../src/text.wac";
 import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
 import { JUDGE, judgeNet } from "./judgenet.wac";
+import { Opponent } from "../src/opponent.wac";
+import { matchOpponent } from "./opponentnet.wac";
 import { RaceSide } from "./airace.wac";
 import { ZEN_NOTE } from "../src/zen.wac";
 import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClassFor, gradeFor, lookValue, pieceValue, shownShift, topOf } from "./judge.wac";
@@ -1274,23 +1275,6 @@ string medalName(i32 place) {
   return "\{ordinal(place)} place";
 }
 
-/**
- * The match AI's move: of `piece`'s placements on `b`, the one the judge would choose — ranked greedily, the three
- * best looked at a piece deeper (`lookahead`), as the judge and `tools/cycle.wac` play. The board is told `ENDLESS`
- * lines remain, whatever it has cleared: the model plays differently near the end of a 130-line game, and a match has
- * no end in lines.
- */
-i32 aiChoice(SpatialNet net, Board b, i32 piece) {
-  b.linesMax = b.linesCleared + ENDLESS;
-  Placement[] aps = b.placements(piece);
-  Board[] cs = Board[].filled(aps.len(), b);
-  for (i32 k = 0; k < aps.len(); k++) { cs[k] = b.after(aps[k]); }
-  f32[] v = lookahead(cs, net.finalScores(cs), 3, (Board[] bs) => net.deeperScores(bs));
-  i32 best = 0;
-  for (i32 k = 1; k < v.len(); k++) { if (v[k] > v[best]) { best = k; } }
-  return best;
-}
-
 /** Where the judge has asked a worker to look a piece ahead and has no answer yet: below `NONE`, so not a value. */
 static f32 ASKED = -2.0e30;
 
@@ -1302,11 +1286,15 @@ static f32 ASKED = -2.0e30;
  *
  * - `J <id> <finished> <lines cleared> <lines in the game> <score> <200 cells>`: the judge's look ahead from that board,
  *   answered `<id> <value>`;
- * - `A <id> <piece> <200 cells>`: the AI's move (`aiChoice`), answered `<id> <placement>`, its index among the board's
+ * - `ready judge` or `ready opponent`: what it will be asked, so that network is made ready before the first question;
+ *   not answered;
+ * - `A <id> <piece> <200 cells>`: the AI's move (`Opponent`), answered `<id> <placement>`, its index among the board's
  *   placements of the piece, which the page lists in the same order.
  */
 export async i32 modelWorker(Sys sys) {
-  SpatialNet net = judgeNet();
+  // Each worker makes only the networks it is asked for.
+  SpatialNet? net = null;
+  Opponent? opponent = null;
   Input asked = sys.stdin();
   Output answers = sys.stdout();
   string heard = "";
@@ -1324,13 +1312,17 @@ export async i32 modelWorker(Sys sys) {
       string[] parts = splitOn(heard.slice(from, x), 32 as u8);
       from = x + 1;
       if (parts.len() == 7 && parts[0] == "J") {
+        if (net is null) { net = judgeNet(); }
         Board c = Board.fromCompact(parts[6], parseInt(parts[4]));
         c.linesCleared = parseInt(parts[3]);
         c.score = parseInt(parts[5]);
         c.finished = parts[2] == "1";
-        await answers.write("\{parts[1]} \{lookValue(net, c) as f64}\n".toBytes());
+        await answers.write("\{parts[1]} \{lookValue(net!, c) as f64}\n".toBytes());
+      } else if (parts[0] == "ready") {
+        if (parts[1] == "judge") { net = judgeNet(); } else { opponent = matchOpponent(); }
       } else if (parts.len() == 4 && parts[0] == "A") {
-        i32 choice = aiChoice(net, Board.fromCompact(parts[3], 130), parseInt(parts[2]));
+        if (opponent is null) { opponent = matchOpponent(); }
+        i32 choice = opponent!.choice(Board.fromCompact(parts[3], 130), parseInt(parts[2]));
         await answers.write("\{parts[1]} \{choice}\n".toBytes());
       }
     }
@@ -2647,6 +2639,7 @@ export async i32 main(Page page) {
   SpatialNet net = judgeNet();
   // The judge's worker, for its look ahead, and its questions not yet answered.
   Helper? judgeHelper = await startHelper(page.sys);
+  if (judgeHelper is not null) { await judgeHelper!.ask.write("ready judge\n".toBytes()); }
   Looks looks = Looks(Vec.create(), Vec.create(), Vec.create(), Vec.create(), 0);
 
   Sound landSound = page.sound(landing(), RATE);
@@ -2817,6 +2810,7 @@ export async i32 main(Page page) {
   // The AI's worker, started with the first match, and the question it was last asked: its id, the piece and its
   // placements, and the answer once it comes (-1 until then). Without a worker the page answers itself.
   Helper? aiHelper = null;
+  Opponent? opponent = null;
   i32 aiAsked = 0;
   bool aiWaiting = false;
   i32 aiPiece = 0;
@@ -3173,7 +3167,10 @@ export async i32 main(Page page) {
       aiOver = false;
       aiWaiting = false;
       aiAnswer = -1;
-      if (aiLevel >= 0 && aiHelper is null) { aiHelper = await startHelper(page.sys); }
+      if (aiLevel >= 0 && aiHelper is null) {
+        aiHelper = await startHelper(page.sys);
+        if (aiHelper is not null) { await aiHelper!.ask.write("ready opponent\n".toBytes()); }
+      }
       aiCount = 0;
       matchMs = 0.0;
       aiDue = aiLevel >= 0 ? pieceMs(aiLevel) : 0.0;
@@ -3514,7 +3511,10 @@ export async i32 main(Page page) {
           aiAnswer = -1;
           aiAsked++;
           if (aiHelper is not null && aiHelper!.alive) { await aiHelper!.ask.write("A \{aiAsked} \{aiPiece} \{aiBoard.compact()}\n".toBytes()); }
-          else { aiAnswer = aiChoice(net, aiBoard, aiPiece); }
+          else {
+            if (opponent is null) { opponent = matchOpponent(); }
+            aiAnswer = opponent!.choice(aiBoard, aiPiece);
+          }
         }
       }
       // Its answers, as they come: one to an earlier question, from a match since left, is passed over.
@@ -3524,7 +3524,10 @@ export async i32 main(Page page) {
           if (parts.len() == 2 && parseInt(parts[0]) == aiAsked && aiWaiting) { aiAnswer = parseInt(parts[1]); }
         }
         // The worker has gone: the page answers for itself from here.
-        if (!aiHelper!.alive && aiWaiting && aiAnswer < 0) { aiAnswer = aiChoice(net, aiBoard, aiPiece); }
+        if (!aiHelper!.alive && aiWaiting && aiAnswer < 0) {
+          if (opponent is null) { opponent = matchOpponent(); }
+          aiAnswer = opponent!.choice(aiBoard, aiPiece);
+        }
       }
       if (!aiOver && aiWaiting && aiAnswer >= 0 && aiAnswer < aiAps.len() && matchMs >= aiDue) {
         aiDue += pieceMs(aiLevel);

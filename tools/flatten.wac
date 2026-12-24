@@ -1,19 +1,20 @@
-// `nes-value`'s weights as the page carries them (`packed`, `src/flatten.wac`).
+// A network's weights as the page carries them (`packed`, `src/flatten.wac`): `nes-value`'s shape, or with `pruner` the
+// shape of the match AI's other network (`src/opponent.wac`).
 //
-//     wac run --allow-read --allow-write tools/flatten.wac <weights> <out>
+//     wac run --allow-read --allow-write tools/flatten.wac <weights> <out> [pruner]
 
 import { Sys } from "std";
 import { Device, Variable, loadWeights } from "tensor";
-import { flattened, judgeParams, packed } from "../src/flatten.wac";
+import { flattened, judgeParams, packed, paramsOf } from "../src/flatten.wac";
 import { RUN } from "../src/spatial.wac";
 
 export async i32 main(Sys sys) {
   string[] a = sys.args();
-  if (a.len() != 2) {
-    sys.log("usage: flatten.wac <weights> <out>");
+  if (a.len() < 2 || a.len() > 3) {
+    sys.log("usage: flatten.wac <weights> <out> [pruner]");
     return 2;
   }
-  Variable[] params = judgeParams(Device.cpu(), 15, 1);
+  Variable[] params = a.len() == 3 ? paramsOf(Device.cpu(), 3, 128, 380) : judgeParams(Device.cpu(), 15, 1);
   auto r = loadWeights(params, (await sys.readFile(a[0])).orElse(u8[]()));
   if (r.isErr()) {
     sys.log("cannot load the weights: " + r.err()!);

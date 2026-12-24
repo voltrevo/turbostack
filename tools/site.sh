@@ -16,6 +16,11 @@ cp dist/site-play/index.html "$out/duel.html"
 # own (`modelWorker`), so it is built `--spawn modelWorker`.
 wac run --allow-read --allow-write tools/flatten.wac models/nes-value.weights dist/nes-value.packed
 wac run --allow-read --allow-write tools/embed.wac dist/nes-value.packed web/judgeweights.wac judgeWeights
+# A match's AI plays by two networks of its own (src/opponent.wac).
+wac run --allow-read --allow-write tools/flatten.wac models/record-value.weights dist/record-value.packed
+wac run --allow-read --allow-write tools/embed.wac dist/record-value.packed web/opponentweights.wac opponentWeights
+wac run --allow-read --allow-write tools/flatten.wac models/record-pruner.weights dist/record-pruner.packed pruner
+wac run --allow-read --allow-write tools/embed.wac dist/record-pruner.packed web/prunerweights.wac prunerWeights
 wac run --allow-read --allow-write --allow-run tools/build.wac web/game.wac dist/site-game --title "TurboStack" --grant read,write --spawn modelWorker
 # Keep the game self-contained, including the two Latin font subsets and their licences.
 {

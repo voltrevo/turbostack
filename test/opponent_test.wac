@@ -1,0 +1,47 @@
+import { Check } from "./check.wac";
+import { Device } from "tensor";
+import { Board, PIECE_I, PIECE_J, PIECE_L, PIECE_O, PIECE_T, Placement } from "../src/board.wac";
+import { flattened, judgeParams, paramsOf } from "../src/flatten.wac";
+import { Opponent, highest, landingOutput } from "../src/opponent.wac";
+import { SpatialNet } from "../src/spatial.wac";
+
+/** The pruner's outputs: by rotation, then leftmost column filled, then whether it is tucked under something. */
+export string test_landing_output() {
+  Check t = Check.create();
+  Board b = Board.empty(130);
+  // Upright in the last column: its cells are in the third column of its grid.
+  t.ok(landingOutput(b, PIECE_I, Placement(0x2222, 16, 7)) == (1 * 10 + 9) * 2, "the I upright on the right");
+  t.ok(landingOutput(b, PIECE_O, Placement(0x0660, 17, -1)) == 2 * 10 * 2, "the O on the left");
+  t.ok(landingOutput(b, PIECE_T, Placement(0x4640, 17, 0)) == (18 * 10 + 1) * 2, "the T's last rotation, the last of all");
+  b.flip(17, 0);
+  t.ok(landingOutput(b, PIECE_J, Placement(0x0E20, 17, 0)) == 3 * 10 * 2 + 1, "a J with an end under a cell");
+  t.ok(landingOutput(b, PIECE_L, Placement(0x0E80, 17, 1)) == (7 * 10 + 1) * 2, "an L beside it");
+  return t.report();
+}
+
+export string test_highest() {
+  Check t = Check.create();
+  i32[] k = highest([3.0, 5.0, 5.0, 1.0], 3);
+  t.ok(k.len() == 3 && k[0] == 1 && k[1] == 2 && k[2] == 0, "highest first, and the earlier of two the same");
+  t.ok(highest([2.0], 4).len() == 1, "no more than there are");
+  return t.report();
+}
+
+/** With networks that say nothing, what it can see for itself: it takes a tetris now, and does not mind when there is no move. */
+export string test_takes_a_tetris() {
+  Check t = Check.create();
+  Device d = Device.cpu();
+  Opponent ai = Opponent(SpatialNet.pieces(f32[].filled(flattened(judgeParams(d, 15, 1)).len(), 0.0)),
+                         SpatialNet.pruner(f32[].filled(flattened(paramsOf(d, 3, 128, 380)).len(), 0.0)));
+  Board b = Board.empty(130);
+  for (i32 i = 16; i < 20; i++) { for (i32 j = 0; j < 9; j++) { b.flip(i, j); } }
+  // The last lines of a 130-line game: a match goes on past them.
+  b.linesCleared = 126;
+  i32 k = ai.choice(b, PIECE_I);
+  t.ok(b.after(b.placements(PIECE_I)[k]).tetrises == 1, "it takes the tetris");
+  t.ok(b.linesMax == 130, "and leaves the board it was asked about alone");
+  Board full = Board.empty(130);
+  for (i32 i = 0; i < 20; i++) { for (i32 j = 0; j < 9; j++) { full.flip(i, j); } }
+  t.ok(full.placements(PIECE_O).len() > 0 || ai.choice(full, PIECE_O) == -1, "no move where there is none");
+  return t.report();
+}

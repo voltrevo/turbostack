@@ -1,4 +1,6 @@
 dist/
 runs/
 web/judgeweights.wac
+web/opponentweights.wac
+web/prunerweights.wac
 server/data/

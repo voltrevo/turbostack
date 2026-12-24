@@ -21,3 +21,10 @@
   with one output, told the pieces left rather than the lines. `SpatialNet.pieces` runs it (`src/spatial.wac`). As the
   game judges, one piece ahead from the three best, it scores 798 ± 75 more than dist5 on the same 4,000 games
   (100,001–104,000: 30,300 against 29,503), and tops out in 8.5% of them against 14.4%.
+- `record-value.weights`, `record-pruner.weights` — the AI you play in a match (`src/opponent.wac`), from the same place:
+  the best player there of 340 pieces, taught to make tetrises and nothing else. The first has `nes-value`'s shape. The
+  second says which landings are worth valuing, with 128 hidden units and an output for each landing
+  (`SpatialNet.pruner`). Over 1,000 matches of 1,000 pieces it makes 90,678 ± 317 points and tops out in 3.0% of them;
+  `nes-value`, looking one piece ahead, makes 88,405 ± 315 and tops out as often. `tools/matches.wac` plays such
+  matches: seeds 1 to 10 make 96,520, 94,360, 86,520, 96,460, 96,180, 95,940, 86,060, 92,440, 99,320 and 91,220. It is
+  not for games of 130 lines, where it tops out in about a fifth.

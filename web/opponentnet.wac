@@ -1,0 +1,12 @@
+// The match AI's two networks (`src/opponent.wac`), for the worker that plays it. Their weights come from
+// `web/opponentweights.wac` and `web/prunerweights.wac`, which `tools/site.sh` makes.
+
+import { unbase64 } from "../src/base64.wac";
+import { Opponent } from "../src/opponent.wac";
+import { SpatialNet, unpacked } from "../src/spatial.wac";
+import { opponentWeights } from "./opponentweights.wac";
+import { prunerWeights } from "./prunerweights.wac";
+
+export Opponent matchOpponent() {
+  return Opponent(SpatialNet.pieces(unpacked(unbase64(opponentWeights()))), SpatialNet.pruner(unpacked(unbase64(prunerWeights()))));
+}

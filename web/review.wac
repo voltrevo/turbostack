@@ -63,7 +63,7 @@ struct Step {
 struct Side {
   string name;
   bool you;
-  /** The AI's own side: its moves are the model's, so there is nothing to judge. */
+  /** The AI's own side: it looks further ahead than the judge does, for other ends, so its moves are not judged. */
   bool model;
   /** What is said under the name: a place, a result. */
   string note;
@@ -855,7 +855,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       }
       tally.text("");
       if (side.model) {
-        tally.text("The AI plays the model's own choice at every move, so there is nothing to judge.");
+        tally.text("The AI's moves are not judged.");
       } else if (judged == 0) {
         tally.text("Judging the moves…");
       } else {
@@ -912,7 +912,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       if (side.model) {
         gradeLine.attr("class", "grade wait");
         gradeLine.text("The AI's move");
-        detail1.text("It plays what the model would.");
+        detail1.text("Not judged.");
         detail2.text("");
         legend.text("Filled: its move");
       } else if (!s.judged) {

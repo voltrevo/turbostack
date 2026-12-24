@@ -1,0 +1,55 @@
+// The match AI's games (`src/opponent.wac`), played as the page has it play them: on and on, whatever it clears.
+//
+//     wac run --allow-read tools/matches.wac <from> <to> [pieces] [16]
+//
+// For each seed prints `<seed> <points> <pieces placed> <ms a move>`: a match of 1,000 pieces, or as many as given, by its
+// weights as they are or, with `16`, as the page carries them.
+
+import { Sys } from "std";
+import { Device, Variable, loadWeights } from "tensor";
+import { Board } from "../src/board.wac";
+import { flattened, judgeParams, packed, paramsOf } from "../src/flatten.wac";
+import { Pieces } from "../src/game.wac";
+import { Opponent } from "../src/opponent.wac";
+import { RUN, SpatialNet, unpacked } from "../src/spatial.wac";
+import { parseInt } from "../src/text.wac";
+
+export async i32 main(Sys sys) {
+  string[] a = sys.args();
+  if (a.len() < 2) {
+    sys.log("usage: matches.wac <from> <to> [pieces] [16]");
+    return 2;
+  }
+  Variable[] value = judgeParams(Device.cpu(), 15, 1);
+  Variable[] pruner = paramsOf(Device.cpu(), 3, 128, 380);
+  if (loadWeights(value, (await sys.readFile("models/record-value.weights")).orElse(u8[]())).isErr()
+      || loadWeights(pruner, (await sys.readFile("models/record-pruner.weights")).orElse(u8[]())).isErr()) {
+    sys.log("matches: cannot load the weights");
+    return 1;
+  }
+  f32[] v = flattened(value);
+  f32[] p = flattened(pruner);
+  if (a.len() > 3 && a[3] == "16") {
+    v = unpacked(packed(v, RUN));
+    p = unpacked(packed(p, RUN));
+  }
+  Opponent ai = Opponent(SpatialNet.pieces(v), SpatialNet.pruner(p));
+  i32 most = a.len() > 2 ? parseInt(a[2]) : 1000;
+  for (i32 seed = parseInt(a[0]); seed <= parseInt(a[1]); seed++) {
+    Pieces dealt = Pieces.seeded(seed);
+    Board b = Board.empty(130);
+    i32 n = 0;
+    i64 began = await sys.monotonicNanos();
+    while (n < most && !b.finished) {
+      b.linesMax = b.linesCleared + 1000;
+      i32 piece = dealt.next();
+      i32 k = ai.choice(b, piece);
+      if (k < 0) { break; }
+      b = b.after(b.placements(piece)[k]);
+      n++;
+    }
+    f64 ms = ((await sys.monotonicNanos()) - began) as~ f64 / 1000000.0 / ((n > 0 ? n : 1) as f64);
+    sys.log("\{seed} \{b.score} \{n} \{(ms * 10.0).floor() / 10.0}");
+  }
+  return 0;
+}

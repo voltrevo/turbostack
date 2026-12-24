@@ -30,7 +30,7 @@ export string pieceName(i32 p) { return "IOJLSZT".slice(p, p + 1); }
  * and all: the I, S and Z list their two rotations twice and the O its one four times, and the order of the choices
  * depends on it.
  */
-static i32[] GRIDS = [
+export static i32[] GRIDS = [
   0x00F0, 0x2222, 0x00F0, 0x2222,
   0x0660, 0x0660, 0x0660, 0x0660,
   0x0E20, 0x44C0, 0x8E00, 0x6440,
