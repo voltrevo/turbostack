@@ -52,6 +52,16 @@ export f64 racePoints(f64 adjusted) {
   return adjusted > 0.0 ? adjusted : 0.0;
 }
 
+/**
+ * Whether a player at `left` stands above one at `right`, each reached at the time given: by race points, then, both
+ * level at zero, by the full score as it is shown, and then the sooner. The referee and every page order players by this.
+ */
+export bool raceAbove(f64 left, f64 leftAt, f64 right, f64 rightAt) {
+  if (racePoints(left) != racePoints(right)) { return left > right; }
+  if (left.round() != right.round()) { return left > right; }
+  return leftAt <= rightAt;
+}
+
 /** Signed gap in milliseconds, using each player's nonnegative race points. */
 export f64 raceLead(f64 ms, f64 left, f64 right) {
   f64 ahead = left > right ? left : right;

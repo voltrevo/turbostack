@@ -19,6 +19,10 @@ export string test_room_score_roundtrip() {
     m.out.clear();
     RoomView live = RoomView.by(aheadAlone());
     live.hear(m.snapshot(now), 0.0);
+    RoomView watching = RoomView.watching();
+    watching.hear(m.snapshot(now), 0.0);
+    // How often two were listed with both below zero, where the order is by full score.
+    i32 below = 0;
     for (i32 n = 1; n <= 100 && m.state == PLAYING; n++) {
       for (i32 i = 0; i < seats && m.state == PLAYING; i++) {
         auto a = m.seats.get(i);
@@ -32,16 +36,25 @@ export string test_room_score_roundtrip() {
           b.played(n, piece, p.grid, p.row, p.col, 1.0);
         }
         t.ok(m.move(i, n, i % 3, a.piece, now) == "", "legal move");
-        for (i32 j = 0; j < m.out.len(); j++) { live.hear(m.out.get(j), now as~ f64); }
+        for (i32 j = 0; j < m.out.len(); j++) { live.hear(m.out.get(j), now as~ f64); watching.hear(m.out.get(j), now as~ f64); }
         m.out.clear();
         t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
         t.ok(b.shown() == a.shown() && b.counted() == a.counted() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
         t.ok(b.scores.get(n - 1) == live.ahead!.adjusted(a.board), "correct board evaluated");
+        i32[] order = m.standing();
+        i32[] seen = live.standing();
+        i32[] told = watching.standing();
+        t.ok(seen.len() == order.len() && told.len() == order.len(), "as many still racing");
+        for (i32 x = 0; x < order.len() && x < seen.len() && x < told.len(); x++) {
+          t.ok(seen[x] == order[x] && told[x] == order[x], "the player's page and a watcher's list everyone as the referee does");
+          if (x > 0 && m.seats.get(order[x - 1]).shown() < 0) { below++; }
+        }
         if (n == 1) { t.ok(a.board.score == 0 && a.shown() != 0, "a placement without a clear scores"); }
         if (a.over) { t.ok(a.credit == 0.0 - live.ahead!.empty, "top-out has no continuation"); }
       }
     }
     t.ok(m.state == DONE, "match finished");
+    t.ok(below > 0, "some were below zero");
     RoomView replay = RoomView.by(aheadAlone());
     replay.hear(m.snapshot(now), now as~ f64);
     for (i32 i = 0; i < seats; i++) {
@@ -138,7 +151,7 @@ export string test_ties_at_zero_go_by_full_score() {
   t.ok(p[1] == 1 && p[2] == 2 && p[0] == 3, "above zero first, then by how far below");
   p = placesOf([-6134.0, -6000.0, -6134.0]);
   t.ok(p[1] == 1 && p[0] == 2 && p[2] == 3, "the same full score: the sooner first");
-  // While someone left can still play, a tie at zero stands as it was reached.
+  // While someone left can still play, they are listed the same way, but nobody is placed.
   Match m = Match.create(secretOf(7));
   m.join("a", "", "a");
   m.join("b", "", "b");
@@ -152,7 +165,7 @@ export string test_ties_at_zero_go_by_full_score() {
   a.over = true;
   b.credit = -100.0;
   b.scoredAt = 1000 as i64;
-  t.ok(m.standing()[0] == 0 && m.placed == 0, "nothing is settled before then");
+  t.ok(m.standing()[0] == 2 && m.standing()[1] == 1 && m.standing()[2] == 0 && m.placed == 0, "best first, and nothing settled before then");
   // Two still playing, both below zero: it goes on. Then one has a place, and the last plays on only while not below.
   c.credit = -50.0;
   m.tick(COUNT_MS + 2000 as i64);
@@ -211,5 +224,43 @@ export string test_a_watcher_is_told_every_score() {
       for (i32 k = 0; k < got.len() && k < want.len(); k++) { t.ok(got[k] == want[k], "score \{k + 1} of player \{i}"); }
     }
   }
+  return t.report();
+}
+
+/**
+ * Topped out on -7,440 against still playing on -172: whoever is playing is listed above, whoever reached zero sooner,
+ * by the referee and on both pages. They are still level in the race: no lead, and nobody held.
+ */
+export string test_topped_out_is_listed_below_who_plays_on() {
+  Check t = Check.create();
+  Match m = Match.create(secretOf(7));
+  for (string name in ["leader", "tom", "mei", "jo"]) { m.join(name, "", name); }
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  i64 now = COUNT_MS;
+  for (i32 i = 0; i < 4; i++) {
+    now += 1000 as i64;
+    auto s = m.seats.get(i);
+    t.ok(m.move(i, 1, 0, s.piece, now) == "", "legal move");
+    s.credit = ([100.0, -7440.0, -172.0, -900.0] as f64[])[i];
+    s.scores.set(0, s.shown());
+  }
+  auto tom = m.seats.get(1);
+  tom.over = true;
+  t.ok(tom.scoredAt <= m.seats.get(2).scoredAt, "topped out, and at zero no later");
+  RoomView[] pages = [RoomView.by(aheadAlone()), RoomView.watching()];
+  for (RoomView page in pages) {
+    page.hear(m.snapshot(now), 0.0);
+    // The page that plays works its scores out from the boards, so it is given the ones set here.
+    for (i32 i = 0; i < 4; i++) { page.seats.get(i).scores.set(0, m.seats.get(i).shown() as f64); }
+  }
+  for (i32[] order in [m.standing(), pages[0].standing(), pages[1].standing(), pages[0].ranked(), pages[1].ranked()]) {
+    t.ok(order.len() == 4 && order[0] == 0 && order[1] == 2 && order[2] == 3 && order[3] == 1, "the leader, -172, -900, then -7,440");
+  }
+  t.ok(pages[0].leadOf(2, 1, 60000.0) == 0.0, "level in the race all the same");
+  auto first = m.seats.get(0);
+  first.credit = -10.0;
+  m.tick(now + 60000 as i64);
+  t.ok(m.leader == -1 && m.placed == 0 && m.leadOf(m.standing(), 60000 as i64) == 0.0, "and with all below zero nobody leads");
   return t.report();
 }
