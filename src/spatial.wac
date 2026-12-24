@@ -73,6 +73,19 @@ export f64 correction(i32 linesLeft) {
   return CORRECTIONS[CORRECTIONS.len() - 1];
 }
 
+/** The pieces a match's scores look ahead (`src/ahead.wac`). */
+export static i32 AHEAD = 100;
+/**
+ * What the network is told for `AHEAD` pieces left, written out: `clocks` works the same numbers out from `exp` and `ln`,
+ * and every page and the server have to have the same bits of these.
+ */
+static f64[] AHEAD_TOLD = [
+  1.0420932232920993e-23, 1.8562818287439314e-19, 1.2164290977495842e-15, 2.932480864040188e-12,
+  2.6006929942923307e-09, 8.484934710395464e-07, 0.00010183883568970487, 0.004496596287935972,
+  0.07303985208272934, 0.43645691871643066, 0.959463357925415, 0.7759270668029785,
+  0.23084419965744019, 0.02526518702507019, 0.29411765933036804, 1.0
+];
+
 /** How many weights share a step in the page's copy of them (`packed`, `src/flatten.wac`). */
 export static i32 RUN = 64;
 
@@ -117,6 +130,8 @@ export struct SpatialNet {
   f32[] colSums;
   /** The hidden units' biases and clock, for each number of pieces or lines left from 0. */
   f32[] clocks;
+  /** And the same for `AHEAD_TOLD`. */
+  f32[] ahead;
 
   /** The network told the pieces left, from its weights (`flattened`). */
   SpatialNet pieces(f32[] w) {
@@ -131,7 +146,12 @@ export struct SpatialNet {
       told[n * 16 + 14] = ((n as f64) / (MOST_LEFT as f64)) as~ f32;
       told[n * 16 + 15] = 1.0;
     }
-    return SpatialNet.made(w, 0.05, true, told, 16, 0);
+    SpatialNet net = SpatialNet.made(w, 0.05, true, told, 16, 0);
+    f32[] each = f32[].filled(16, 0.0);
+    for (i32 j = 0; j < 16; j++) { each[j] = AHEAD_TOLD[j] as~ f32; }
+    net.ahead = f32[].filled(HIDDEN, 0.0);
+    addProduct(each, 0, 16, w, DENSE_AT + SEEN * HIDDEN, HIDDEN, net.ahead, 0);
+    return net;
   }
 
   /** The `dual` network, told the lines left, from its weights (`flattened`). */
@@ -173,18 +193,27 @@ export struct SpatialNet {
     for (i32 n = 0; n < most; n++) { addProduct(told, n * each, each, w, DENSE_AT + SEEN * HIDDEN, HIDDEN, clocks, n * HIDDEN); }
     i32 residualAt = DENSE_AT + (SEEN + each) * HIDDEN;
     return SpatialNet(w, leak, byPieces, residualAt, residualAt + (HIDDEN + 1) * HIDDEN, deeper, rows, cols, i64[].filled(18 * KEPT, 0), f32[].filled(18 * KEPT * HIDDEN, 0.0),
-                      i64[].filled(10 * KEPT, 0), f32[].filled(10 * KEPT * HIDDEN, 0.0), clocks);
+                      i64[].filled(10 * KEPT, 0), f32[].filled(10 * KEPT * HIDDEN, 0.0), clocks, f32[]());
   }
 
   /** The points still to come on `b` with `left` pieces or lines to go, whichever it is told, by output `head`. */
   f64 value(this, Board b, i32 left, i32 head) {
     if (b.finished || left <= 0) { return 0.0; }
+    i32 most = this.clocks.len() / HIDDEN - 1;
+    return (this.output(b, this.clocks, (left < most ? left : most) * HIDDEN, head) as f64) * 1000.0;
+  }
+
+  /** What the network says of `b` with `AHEAD` pieces to go, in thousands of points: for a network told the pieces left. */
+  f32 aheadOf(this, Board b) { return this.output(b, this.ahead, 0, 0); }
+
+  /** Output `head` for `b`, with the share of the hidden units its clock adds at `from` in `clock`. */
+  f32 output(this, Board b, f32[] clock, i32 from, i32 head) {
     f32[] w = this.weights;
     // Each row with its walls, and the floor.
     i32[] line = i32[].filled(21, 4095);
     for (i32 y = 0; y < 20; y++) { line[y] = 2049 | (b.rows[y] << 1); }
     f32[] h = f32[].filled(HIDDEN, 0.0);
-    h.copyFrom(this.clocks, (left < this.clocks.len() / HIDDEN ? left : this.clocks.len() / HIDDEN - 1) * HIDDEN, 0, HIDDEN);
+    h.copyFrom(clock, from, 0, HIDDEN);
     f32[] sums = this.rowSums;
     for (i32 y = 0; y < 18; y++) {
       i32 at = this.rowAt(line, y);
@@ -202,7 +231,7 @@ export struct SpatialNet {
     i32 out = this.outAt + head * (HIDDEN + 1);
     f32 v = w[out + HIDDEN];
     for (i32 j = 0; j < HIDDEN; j++) { v += (h[j] + act(more[j], this.leak)) * w[out + j]; }
-    return (v as f64) * 1000.0;
+    return v;
   }
 
   /** Each board's score so far and the points still to come in a game in lines, for greedy play. */

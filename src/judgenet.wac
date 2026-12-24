@@ -1,0 +1,12 @@
+// The one network the game goes by: `nes-value` (`models/README.md`), for judging moves, race scores and luck, on the
+// pages and in the server. Its weights are `src/judgeweights.wac`, which `tools/site.sh` makes from `models/`, and which is
+// kept here so that the tests, and a page and a server built apart, have the same ones.
+
+import { unbase64 } from "./base64.wac";
+import { SpatialNet, unpacked } from "./spatial.wac";
+import { judgeWeights } from "./judgeweights.wac";
+
+/** Kept with every move judged, as `judge`: a move with none was judged by dist5, whose values are not on this scale. */
+export static string JUDGE = "nes-value";
+
+export SpatialNet judgeNet() { return SpatialNet.pieces(unpacked(unbase64(judgeWeights()))); }

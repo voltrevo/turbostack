@@ -1,31 +1,31 @@
 import { Check } from "./check.wac";
 import { Board } from "../src/board.wac";
-import { Zen } from "../src/zen.wac";
+import { Ahead } from "../src/ahead.wac";
 import { RaceSide } from "../web/airace.wac";
 import { recordedScore, recordedAiScore } from "../web/lines.wac";
 
 export string test_ai_match_counts_board_value() {
   Check t = Check.create();
-  Zen z = Zen.create();
+  Ahead z = Ahead.create();
   RaceSide human = RaceSide.empty();
   RaceSide ai = RaceSide.empty();
   Board b = Board.empty(130);
-  for (i32 i = 6; i < 10; i++) { b.flip(19, i); }
+  for (i32 i = 0; i < 9; i++) { b.flip(18, i); b.flip(19, i); }
   ai.placed(z, b, 900.0);
-  t.ok(b.score == 0 && ai.shown() == 244, "AI earns board credit before a clear");
+  t.ok(b.score == 0 && ai.shown() == 537, "AI earns board credit before a clear");
   t.ok(human.lead(ai, 120000.0) < -20000.0, "AI reaches the lead threshold on board credit alone");
   human.placed(z, b, 1000.0);
   t.ok(human.lead(ai, 120000.0) == 0.0 && human.result(ai) == -1, "same board, earlier score breaks a final tie");
   b.flip(4, 0);
   b.score = 100;
   human.placed(z, b, 2000.0);
-  t.ok(human.shown() == -6214 && human.counted() == 0.0, "signed top-out retained");
+  t.ok(human.shown() == -7640 && human.counted() == 0.0, "signed top-out retained");
   t.ok(human.result(ai) == -1, "raw points cannot beat higher race points");
   ai.placed(z, b, 2000.0);
   t.ok(human.lead(ai, 120000.0) == 0.0 && human.result(ai) == 2, "simultaneous zero tie is a draw");
   b.score = 180;
   human.placed(z, b, 3000.0);
-  t.ok(human.lead(ai, 120000.0) == 0.0 && human.shown() == -6134 && human.result(ai) == 1 && ai.result(human) == -1, "full scores decide a tie at zero");
+  t.ok(human.lead(ai, 120000.0) == 0.0 && human.shown() == -7560 && human.result(ai) == 1 && ai.result(human) == -1, "full scores decide a tie at zero");
   return t.report();
 }
 

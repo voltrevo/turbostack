@@ -59,6 +59,8 @@ import { Result, Vec, Map, hashString, stringEq } from "core";
 import { crypto.sha256 } from "wac";
 import { json.parse, json.JsonValue } from "wac";
 import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, PLAYING, Seat, quoted } from "./match.wac";
+import { Ahead } from "../src/ahead.wac";
+import { JUDGE } from "../src/judgenet.wac";
 import { luckFrom, luckNumber } from "../src/luck.wac";
 import { SECRET_BYTES, secretOf } from "../src/race.wac";
 import { BAD, MORE, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT, Parsed, Reader, closeFrame, frame, handshake, textFrame, validKey } from "./ws.wac";
@@ -134,6 +136,8 @@ struct Conn {
   bool asked;
   /** The newest aim waiting to be sent, a seat each, or nothing for a seat (`aimTo`). */
   Vec<u8[]> aims;
+  /** A page from before an update, told so: it hears no more of the room. */
+  bool stale;
 }
 
 struct Room {
@@ -186,6 +190,8 @@ struct Config {
   i32[] sockets;
   /** The seed every room deals from, for trying rooms out with scripted players (`ROOM_SEED`); -1 for one of its own each. */
   i64 roomSeed;
+  /** What every room's scores and luck are worked out by: one for them all, as it is large. */
+  Ahead ahead;
 }
 
 /** A request, as far as this server reads one. */
@@ -1106,7 +1112,7 @@ async void merge(Sys sys, Config c, string from, string to, i64 now) {
 // saying `hello` takes a seat, while the room is still gathering, or takes one back, by the token the seat was given
 // or by the browser's account. A socket that asks to watch, or arrives after the start with no seat, only listens.
 //
-// What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"watch":0|1}`,
+// What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"judge":…,"watch":0|1}`,
 // `{"t":"move","n":…,"choice":…,"piece":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
 // `{"t":"leave"}` from one with a seat. The room's host — its first seat whose player is connected — also sends
 // `{"t":"start"}`, `{"t":"luck","seat":…,"level":…}` (`src/luck.wac`), `{"t":"filter","percent":…}`, and
@@ -1158,7 +1164,9 @@ async string newRoom(Sys sys, Config c, i64 now) {
   }
   u8[] secret = await newSecret(sys, c);
   string id = await newId(sys);
-  c.rooms.set(code, Room(code, id, Match.create(secret), Vec.create(), now, false));
+  Match first = Match.create(secret);
+  first.ahead = c.ahead;
+  c.rooms.set(code, Room(code, id, first, Vec.create(), now, false));
   sys.stderr().write("room: made, \{c.rooms.len()} open\n".toBytes());
   return code;
 }
@@ -1191,7 +1199,7 @@ void sendTo(Conn to, u8[] bytes) {
  * that is slow to take a send so gets fewer aims, not later ones, and the lines that matter are never behind them.
  */
 void aimTo(Conn to, i32 seat, u8[] frame) {
-  if (!to.open || seat < 0 || seat >= MAX_SEATS) { return; }
+  if (!to.open || to.stale || seat < 0 || seat >= MAX_SEATS) { return; }
   while (to.aims.len() <= seat) { to.aims.push(u8[]()); }
   to.aims.set(seat, frame);
   if (!to.pumping) {
@@ -1230,7 +1238,7 @@ async void pump(Conn to) {
 }
 
 /** A line to one socket. */
-void tell(Conn to, string line) { sendTo(to, textFrame(line)); }
+void tell(Conn to, string line) { if (!to.stale) { sendTo(to, textFrame(line)); } }
 
 void tellAll(Room room, string line) {
   for (i32 i = 0; i < room.conns.len(); i++) { tell(room.conns.get(i), line); }
@@ -1313,9 +1321,25 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
   string t = v.member("t")?.text() ?? "";
   Match m = room.game;
   if (t == "hello") {
-    if (me.greeted) { return; }
-    me.greeted = true;
+    if (me.greeted || me.stale) { return; }
     bool watch = (v.member("watch")?.number() ?? 0.0) != 0.0;
+    // A page left open over an update would work out scores, and its own pieces under luck, by another network than
+    // this one. One to play on says why it was refused; one that watches shows only a room, so it is shown one that
+    // says it.
+    if ((v.member("judge")?.text() ?? "") != JUDGE) {
+      if (watch) {
+        Match notice = Match.create(u8[]());
+        notice.join("nobody: this page is from before an update. Reload it.", "", "");
+        Seat said = notice.seats.get(0);
+        said.connected = 1;
+        tell(me, notice.snapshot(now));
+      } else {
+        tell(me, "{\"t\":\"no\",\"n\":0,\"why\":\"This page is from before an update. Reload it to play.\"}");
+      }
+      me.stale = true;
+      return;
+    }
+    me.greeted = true;
     string token = v.member("token")?.text() ?? "";
     if (token.len() != 32) { token = ""; }
     if (!watch) {
@@ -1439,7 +1463,7 @@ async void roomUpgrade(Sys sys, Config c, Request r, Socket sock) {
   string account = id.len() > 0 && !(await deleted(sys, c, id)) ? accountOf(c, hashed(id)) : "";
   if ((await sock.send(handshake(key))).isErr()) { return; }
   sys.stderr().write("101 GET /api/room (socket)\n".toBytes());
-  Conn me = Conn(sock, -1, true, account, false, r.address, Vec.create(), false, now, false, Vec.create());
+  Conn me = Conn(sock, -1, true, account, false, r.address, Vec.create(), false, now, false, Vec.create(), false);
   room.conns.push(me);
   room.emptySince = 0 as i64;
   c.sockets[0] = c.sockets[0] + 1;
@@ -1574,7 +1598,7 @@ string accountIn(string line) {
  * also its notch `k`.
  */
 string raceFields(Seat s) {
-  return ",\"raceScore\":\{s.shown()},\"luck\":\{luckNumber(s.luck)}";
+  return ",\"raceScore\":\{s.shown()},\"judge\":\"\{JUDGE}\",\"luck\":\{luckNumber(s.luck)}";
 }
 
 /** A finished match written down, and added to the history of every player in it who has an account. */
@@ -1701,6 +1725,8 @@ async void scrub(Sys sys, Config c, string name, string account) {
         f64? held = v.member(key)?.number();
         if (held is not null) { extra += ",\"\{key}\":" + (key == "x" ? hundredths(held!) : (key == "luck" ? luckNumber(held!) : "\{held!.round() as~ i32}")); }
       }
+      string judge = v.member("judge")?.text() ?? "";
+      if (judge.len() > 0) { extra += ",\"judge\":" + quoted(judge); }
       summary += playerLine("", "", true, wholeOf(v.member("place")), wholeOf(v.member("placedAt")), wholeOf(v.member("score")),
                             wholeOf(v.member("lines")), wholeOf(v.member("tetrises")), wholeOf(v.member("pieces")),
                             v.member("over")?.boolean() ?? false, extra) + "\n";
@@ -1746,6 +1772,8 @@ async Response aiMatch(Sys sys, Config c, Request r, string id, i64 now) {
       if (value is null || value! != ((value! as~ i32) as f64)) { return text(400, "Expected two integer race scores."); }
       race += ",\"\{key}\":\{value! as~ i32}";
     }
+    // Which network they were worked out by, from a page that says: the one there is now, or an earlier one's page left open.
+    if ((v.member("judge")?.text() ?? "") == JUDGE) { race += ",\"judge\":\"\{JUDGE}\""; }
   }
   string dir = playerDir(c, id);
   string[] history = await lines(sys, dir + "/history.jsonl");
@@ -2036,7 +2064,7 @@ export async i32 main(Sys sys) {
                     Map.create(hashString, stringEq), Map.create(hashString, stringEq), Map.create(hashString, stringEq),
                     Map.create(hashString, stringEq), i64[].filled(1, 0 as i64), i64[].filled(1, 0 as i64), i32[].filled(1, 0),
                     Map.create(hashString, stringEq), Map.create(hashString, stringEq), trustProxy, Map.create(hashString, stringEq),
-                    watch, Map.create(hashString, stringEq), i32[].filled(1, 0), roomSeed);
+                    watch, Map.create(hashString, stringEq), i32[].filled(1, 0), roomSeed, Ahead.create());
   auto made = await sys.files().mkdir(c.dataDir + "/players", true);
   if (made.isOk()) { made = await sys.files().mkdir(c.dataDir + "/deleted", true); }
   if (made.isOk()) { made = await sys.files().mkdir(c.dataDir + "/matches", true); }

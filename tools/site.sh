@@ -15,7 +15,7 @@ cp dist/site-play/index.html "$out/duel.html"
 # The model's look ahead, for the judge and for a match's AI, runs in copies of the page started in workers of their
 # own (`modelWorker`), so it is built `--spawn modelWorker`.
 wac run --allow-read --allow-write tools/flatten.wac models/nes-value.weights dist/nes-value.packed
-wac run --allow-read --allow-write tools/embed.wac dist/nes-value.packed web/judgeweights.wac judgeWeights
+wac run --allow-read --allow-write tools/embed.wac dist/nes-value.packed src/judgeweights.wac judgeWeights
 wac run --allow-read --allow-write --allow-run tools/build.wac web/game.wac dist/site-game --title "TurboStack" --grant read,write --spawn modelWorker
 # Keep the game self-contained, including the two Latin font subsets and their licences.
 {
@@ -43,7 +43,7 @@ sed -e "/Content-Security-Policy/s|script-src |manifest-src 'self'; script-src '
     -e "/Content-Security-Policy/s|img-src data:|img-src 'self' data:|" \
     -e 's/interactive-widget=resizes-content/interactive-widget=resizes-content, viewport-fit=cover/' \
     -e '/<title>/r dist/site-game/head.html' dist/site-game/index.html > "$out/index.html"
-# A room's match for a television: it embeds Zen for its graph and is granted nothing.
+# A room's match for a television: it embeds the network for its graph and is granted nothing.
 wac run --allow-read --allow-write --allow-run tools/build.wac web/watch.wac dist/site-watch --title "turbostack · watching a room"
 cp dist/site-watch/index.html "$out/watch.html"
 wac run --allow-write web/about.wac "$out/about.html"

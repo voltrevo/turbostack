@@ -31,7 +31,7 @@
 // from `out`, a line of JSON for each thing everyone in the room should hear. So the whole of it is tested as it is
 // (`test/match_test.wac`).
 
-import { Zen, raceLead, racePoints } from "../src/zen.wac";
+import { Ahead, raceLead, racePoints } from "../src/ahead.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { filterFrom } from "../src/filter.wac";
@@ -98,7 +98,7 @@ export struct Seat {
 
   i32 count(this) { return this.log.len() / LOG_WIDTH; }
 
-  /** V100(board) minus V100(empty), cached once per accepted placement. */
+  /** The points to come on the board less those on an empty one, cached once per accepted placement. */
   f64 credit;
   f64 adjusted(this) { return (this.board.score as f64) + this.credit; }
   f64 counted(this) { return racePoints(this.adjusted()); }
@@ -123,7 +123,8 @@ export struct Match {
   i32 games;
   /** The percentage of bad moves every player here has filtered out; 0 for none. */
   i32 filter;
-  Zen? zen;
+  /** What scores are worked out by, once there is a match: set before then by a server that shares one among its rooms. */
+  Ahead? ahead;
 
   Match create(u8[] secret) {
     return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(), 0, 0, null);
@@ -136,7 +137,7 @@ export struct Match {
   Match? again(this, u8[] secret) {
     if (this.state != DONE) { return null; }
     Match next = Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.filter, null);
+                       this.games, this.filter, this.ahead);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
       next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0));
@@ -170,8 +171,8 @@ export struct Match {
 
   /** The piece deal `k`, from 0, gives a seat as its board stands. */
   i32 pieceFor(this, Seat s, i32 k) {
-    Zen zen = this.zen!;
-    return racePiece(raceTimes(this.secret, k), s.board, s.luck, (Board[] after) => zen.forecasts(after));
+    Ahead ahead = this.ahead!;
+    return racePiece(raceTimes(this.secret, k), s.board, s.luck, (Board[] after) => ahead.all(after));
   }
 
   /** The seat with `token`, or the account's, or -1. */
@@ -201,7 +202,7 @@ export struct Match {
   /** Start pressed: the count in begins, if there are two to play. */
   bool start(this, i64 now) {
     if (this.state != LOBBY || this.seats.len() < 2) { return false; }
-    this.zen = Zen.create();
+    if (this.ahead is null) { this.ahead = Ahead.create(); }
     this.state = COUNTING;
     this.startAt = now + COUNT_MS;
     this.out.push("{\"t\":\"count\",\"in\":\{COUNT_MS}}");
@@ -272,8 +273,8 @@ export struct Match {
     s.log.push(p.col);
     s.log.push(at as~ i32);
     this.next(s);
-    Zen zen = this.zen!;
-    s.credit = (s.over ? 0.0 : zen.toCome(s.board)) - zen.empty;
+    Ahead ahead = this.ahead!;
+    s.credit = (s.over ? 0.0 : ahead.toCome(s.board)) - ahead.empty;
     if (s.counted() != before) { s.scoredAt = at; }
     this.out.push("{\"t\":\"placed\",\"seat\":\{seat},\"n\":\{n},\"piece\":\{piece},\"grid\":\{p.grid},\"row\":\{p.row},\"col\":\{p.col}"
                   + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"over\":\{s.over},\"ms\":\{at}}");

@@ -5,7 +5,7 @@ import { Match, COUNT_MS, PLAYING, DONE } from "../server/match.wac";
 import { RoomView } from "../web/room.wac";
 import { recordedScore } from "../web/lines.wac";
 
-export string test_room_zen_roundtrip() {
+export string test_room_score_roundtrip() {
   Check t = Check.create();
   for (i32 seats in [2, 8]) {
     Match m = Match.create(secretOf(7));
@@ -35,9 +35,9 @@ export string test_room_zen_roundtrip() {
         m.out.clear();
         t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
         t.ok(b.shown() == a.shown() && b.counted() == a.counted() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
-        t.ok(b.scores.get(n - 1) == live.zen.adjusted(a.board), "correct board evaluated");
+        t.ok(b.scores.get(n - 1) == live.ahead.adjusted(a.board), "correct board evaluated");
         if (n == 1) { t.ok(a.board.score == 0 && a.shown() != 0, "a placement without a clear scores"); }
-        if (a.over) { t.ok(a.credit == 0.0 - live.zen.empty, "top-out has no continuation"); }
+        if (a.over) { t.ok(a.credit == 0.0 - live.ahead.empty, "top-out has no continuation"); }
       }
     }
     t.ok(m.state == DONE, "match finished");

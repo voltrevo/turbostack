@@ -7,7 +7,7 @@
 // match's time moves this one on to it, never back, and between lines it runs on the page's.
 
 import { json.parse, json.JsonValue } from "wac";
-import { Zen, raceLead, racePoints } from "../src/zen.wac";
+import { Ahead, raceLead, racePoints } from "../src/ahead.wac";
 import { Vec } from "core";
 import { filterFrom } from "../src/filter.wac";
 import { luckFrom, luckText, racePiece } from "../src/luck.wac";
@@ -38,7 +38,7 @@ export struct Rival {
   i32 count;
   /** Move on which the current race score was reached, for ties. */
   i32 scoredOn;
-  Zen zen;
+  Ahead ahead;
   Vec<f64> scores;
   Vec<f64> times;
   /** Whether what is drawn of them is out of date. */
@@ -54,8 +54,8 @@ export struct Rival {
   i32 aimFor;
   Placement[] aimPs;
 
-  Rival named(Zen zen, string name, bool here) {
-    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0, zen, Vec.create(), Vec.create(), true, 0.0, 0, i32[](), 0, Placement[]());
+  Rival named(Ahead ahead, string name, bool here) {
+    return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0, ahead, Vec.create(), Vec.create(), true, 0.0, 0, i32[](), 0, Placement[]());
   }
 
   /** Their score as the race counts it. */
@@ -85,7 +85,7 @@ export struct Rival {
     this.board.linesMax = this.board.linesCleared + 130;
     this.count++;
     this.aimCells = i32[]();
-    this.scores.push(this.zen.adjusted(this.board));
+    this.scores.push(this.ahead.adjusted(this.board));
     if (this.counted() != before) { this.scoredOn = n; }
     this.times.push(ms);
     this.stale = true;
@@ -149,10 +149,13 @@ export struct RoomView {
   /** The percentage of bad moves filtered out for everyone here (`web/reach.wac`), 0 for none. */
   i32 filter;
 
-  Zen zen;
+  Ahead ahead;
 
-  RoomView create() {
-    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, Zen.create());
+  RoomView create() { return RoomView.by(Ahead.create()); }
+
+  /** A room yet to be heard from, scored by `ahead`. */
+  RoomView by(Ahead ahead) {
+    return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, ahead);
   }
 
   /** The match's clock at the page's time `now`. */
@@ -225,7 +228,7 @@ export struct RoomView {
     if (n <= this.pieces.len() && this.pieces.get(n - 1) >= 0) { return this.pieces.get(n - 1); }
     Rival mine = this.seats.get(this.you);
     if (n != this.timesFor || mine.count != n - 1) { return -1; }
-    this.told(n, racePiece(this.times, mine.board, mine.luck, (Board[] after) => this.zen.forecasts(after)));
+    this.told(n, racePiece(this.times, mine.board, mine.luck, (Board[] after) => this.ahead.all(after)));
     return this.pieces.get(n - 1);
   }
 
@@ -256,7 +259,7 @@ export struct RoomView {
       auto seats = v.member("seats")?.array();
       for (i32 i = 0; seats is not null && i < seats!.len(); i++) {
         JsonValue s = seats!.get(i);
-        Rival r = Rival.named(this.zen, s.member("name")?.text() ?? "", s.member("here")?.boolean() ?? false);
+        Rival r = Rival.named(this.ahead, s.member("name")?.text() ?? "", s.member("here")?.boolean() ?? false);
         auto moves = s.member("moves")?.array();
         for (i32 m = 0; moves is not null && m + 4 < moves!.len(); m += 5) {
           r.played(m / 5 + 1, intOf(moves!.get(m), -1), intOf(moves!.get(m + 1), 0), intOf(moves!.get(m + 2), 0), intOf(moves!.get(m + 3), 0),
@@ -289,7 +292,7 @@ export struct RoomView {
       // Before the start seats come and go, and nobody has a board yet; after it, only who is connected changes.
       if (seats!.len() != this.seats.len()) {
         this.seats = Vec.create();
-        for (i32 i = 0; i < seats!.len(); i++) { this.seats.push(Rival.named(this.zen, "", false)); }
+        for (i32 i = 0; i < seats!.len(); i++) { this.seats.push(Rival.named(this.ahead, "", false)); }
       }
       for (i32 i = 0; i < seats!.len(); i++) {
         Rival r = this.seats.get(i);

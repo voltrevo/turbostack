@@ -44,7 +44,7 @@
 //
 // **A match against the AI** (the Mode menu): both play the same pieces, each on their own board, with no timer, and
 // whoever leads by 20 seconds, and keeps that for ten seconds running, wins. A lead is measured in time, at the
-// leader's average pace, using the same Zen #38 scores and zero floor as rooms.
+// leader's average pace, using the same scores (`src/ahead.wac`) and zero floor as rooms.
 // Each side's score counts a tetris more for this, so an early lead of a few lines is worth few seconds. The AI chooses as the judge does, looking a piece ahead from its three best, in a
 // worker of its own so the page never waits for it (`modelWorker`), and places a piece every timer cycle of its NES
 // level, so its difficulty is its level; hints are off. It is told the game goes on and on, whatever it has cleared: the
@@ -54,7 +54,7 @@
 //
 // **A room** (the Mode menu, or an invite link, `#room-<code>`) is that match among people: any number up to eight,
 // refereed by TurboStack's server (`server/match.wac`), which deals the pieces a move ahead, the same to everyone but
-// those given luck to even the match (`src/race.wac`), and scores every placement with Zen #38 at horizon 100, including moves without a clear.
+// those given luck to even the match (`src/race.wac`), and scores every placement by the points on the board and the network's forecast of the next 100 pieces (`src/ahead.wac`), including moves without a clear.
 // One player makes the room and is given its code; the others join with it, each under a name of their choosing, and
 // the first seat starts the match. First place goes to whoever leads the next player by 20 seconds for ten, and then
 // the same is asked of those left. The page keeps what the referee says in a `RoomView` (`web/room.wac`): the others'
@@ -95,9 +95,9 @@ import { parseInt, parseNumber, splitOn } from "../src/text.wac";
 import { closest, nextGrid } from "./aim.wac";
 import { addArticle } from "./about.wac";
 import { Drag } from "./drag.wac";
-import { JUDGE, judgeNet } from "./judgenet.wac";
+import { JUDGE, judgeNet } from "../src/judgenet.wac";
 import { RaceSide } from "./airace.wac";
-import { ZEN_NOTE } from "../src/zen.wac";
+import { AHEAD_NOTE, Ahead } from "../src/ahead.wac";
 import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClassFor, gradeFor, lookValue, pieceValue, shownShift, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, shiftIn, textIn, luckOf, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
@@ -218,7 +218,7 @@ void plotScores(Element svg, f64 width, bool roomOn, RoomView room, f64 roomMs, 
   f64 end = 0.0;
   for (i32 i = 0; i < moves.len(); i++) {
     Move m = moves.get(i);
-    scores.push(whole(room.zen.adjusted(m.cs[m.choice])));
+    scores.push(whole(room.ahead.adjusted(m.cs[m.choice])));
     times.push(m.at);
     end = m.at;
   }
@@ -1838,7 +1838,7 @@ export async i32 main(Page page) {
   Element progressGraph = progressCard.append("svg");
   Element progressNote = progressCard.append("p");
   progressNote.attr("class", "note");
-  progressNote.text(ZEN_NOTE);
+  progressNote.text(AHEAD_NOTE);
   i32 plotted = -1;
   // A room: the others in it, each with their board, best first.
   Element roomCard = panel.append("section");
@@ -2248,7 +2248,10 @@ export async i32 main(Page page) {
   bool roomOn = false;
   string roomCode = "";
   bool roomWanted = false;
-  RoomView room = RoomView.create();
+  // The network, for everything on the page but its workers: it is slow to make, so there is one.
+  SpatialNet net = judgeNet();
+  Ahead ahead = Ahead.by(net);
+  RoomView room = RoomView.by(ahead);
   OriginSocket[] roomSock = OriginSocket[]();
   Ticket<Message>[] roomNext = Ticket<Message>[]();
   f64 roomRetryAt = 0.0;
@@ -2313,6 +2316,8 @@ export async i32 main(Page page) {
   i32 undoneTo = 0;
   // A piece to deal again, after its move was taken back; and whether the piece now dealt was the easier of two.
   i32 forcedPiece = -1;
+  // The piece in hand of a game picked up, as its last move's record has it; -1 when it does not say.
+  i32 savedPiece = -1;
   bool pieceEasy = false;
   // The luck the piece now dealt was dealt with, and that of the next: settled as a move is placed, and by the last
   // move of a game picked up, so the piece in hand is the same wherever it is dealt.
@@ -2805,7 +2810,6 @@ export async i32 main(Page page) {
   page.onVisible((bool seen) => { if (seen && touched) { page.resumeAudio(); } });
 
   app.focus();
-  SpatialNet net = judgeNet();
   // The judge's worker, for its look ahead, and its questions not yet answered.
   Helper? judgeHelper = await startHelper(page.sys);
   Looks looks = Looks(Vec.create(), Vec.create(), Vec.create(), Vec.create(), 0);
@@ -3143,7 +3147,7 @@ export async i32 main(Page page) {
       roomWanted = false;
       roomToken = "";
       roomTroubled = "";
-      room = RoomView.create();
+      room = RoomView.by(ahead);
       rivalsChanged = true;
       if (canSave) { await page.sys.writeFile("turbostack-room.txt", u8[]()); }
       fresh = true;
@@ -3160,7 +3164,7 @@ export async i32 main(Page page) {
           if (roomSock.len() > 0) { roomSock[0].close(); }
           roomSock = OriginSocket[]();
           roomNext = Ticket<Message>[]();
-          room = RoomView.create();
+          room = RoomView.by(ahead);
           roomCode = code;
           roomToken = "";
           roomWanted = true;
@@ -3199,7 +3203,7 @@ export async i32 main(Page page) {
         roomSock = [opened.ok()!];
         roomNext = [roomSock[0].next()];
         roomSeated = false;
-        roomSock[0].send("{\"t\":\"hello\",\"name\":" + jsonQuoted(roomName) + ",\"token\":\"\{roomToken}\",\"watch\":0}");
+        roomSock[0].send("{\"t\":\"hello\",\"name\":" + jsonQuoted(roomName) + ",\"token\":\"\{roomToken}\",\"judge\":\"\{JUDGE}\",\"watch\":0}");
         page.go("room-\{roomCode}", false);
         if (canSave) { await page.sys.writeFile("turbostack-room-name.txt", roomName.toBytes()); }
       } else {
@@ -3319,6 +3323,7 @@ export async i32 main(Page page) {
       colours = u8[].filled(200, 0 as u8);
       pieces = Pieces.seeded(seed);
       forcedPiece = -1;
+      savedPiece = -1;
       nextSettled = false;
       warnedK = -1;
       redK = -1;
@@ -3437,6 +3442,7 @@ export async i32 main(Page page) {
           // The piece in hand is dealt as it was, and the game goes on with the luck it had, unless this device has
           // changed that since the last move.
           nextLuck = luckOf(resumeRows.get(moves.len()), "nextLuck");
+          savedPiece = numberIn(resumeRows.get(moves.len()), "nextPiece") as~ i32;
           nextSettled = true;
           if (luck != nextLuck && luckSetAt != "\{started}/\{moves.len()}") {
             luck = nextLuck;
@@ -3487,13 +3493,16 @@ export async i32 main(Page page) {
       } else {
         pieceLuck = nextSettled && aiLevel < 0 ? nextLuck : luckNow();
         nextSettled = false;
-        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => room.zen.forecasts(after))) : pieces.next();
+        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => room.ahead.all(after))) : pieces.next();
         // Easier pieces: two dealt, and the one the model likes better for this board kept.
         pieceEasy = easyOn && aiLevel < 0 && pieceLuck == 0.0;
         if (pieceEasy) {
           i32 other = pieces.next();
           if (pieceValue(net, board, other) > pieceValue(net, board, piece)) { piece = other; }
         }
+        // Drawn all the same, so that the pieces after it are the ones they would have been.
+        if (savedPiece >= 0 && savedPiece < PIECE_COUNT) { piece = savedPiece; }
+        savedPiece = -1;
       }
       warnedK = -1;
       redK = -1;
@@ -3701,7 +3710,7 @@ export async i32 main(Page page) {
         aiLog += (aiLog.len() > 0 ? "," : "") + "\{aiAnswer},\{whole(matchMs)}";
         aiColours = coloured(aiColours, aiAps[aiAnswer], aiPiece);
         aiBoard = aiBoard.after(aiAps[aiAnswer]);
-        aiRace.placed(room.zen, aiBoard, matchMs);
+        aiRace.placed(room.ahead, aiBoard, matchMs);
         aiScores.push(aiRace.shown());
         aiTimes.push(matchMs);
         aiCount++;
@@ -3729,7 +3738,7 @@ export async i32 main(Page page) {
           over = true;
           ps = Placement[]();
         }
-        string result = "\"level\":\{aiLevel},\"won\":\{winner < 0 ? 0 : winner},\"raceScore\":\{humanRace.shown()},\"aiRaceScore\":\{aiRace.shown()}";
+        string result = "\"level\":\{aiLevel},\"won\":\{winner < 0 ? 0 : winner},\"raceScore\":\{humanRace.shown()},\"aiRaceScore\":\{aiRace.shown()},\"judge\":\"\{JUDGE}\"";
         // A local replay needs both players even without an account. Later judge
         // completions rewrite the moves file and must keep this final row.
         aiRecord = "{\"ai\":\"" + aiLog + "\"," + result + "}\n";
@@ -4741,7 +4750,7 @@ export async i32 main(Page page) {
           if (cleared > 0) { clearSounds[(cleared > 4 ? 4 : cleared) - 1].play(1.0); }
         }
         board = cs[k];
-        if (aiLevel >= 0) { humanRace.placed(room.zen, board, matchMs); }
+        if (aiLevel >= 0) { humanRace.placed(room.ahead, board, matchMs); }
         if (board.finished) { over = true; }
         piece = -1;
         reviewing = -1;
@@ -4813,7 +4822,7 @@ export async i32 main(Page page) {
       string drawKey = "\{started}/\{gameSeed}/\{moves.len()}/\{piece}/\{pieceEasy}/" + luckNumber(pieceLuck);
       if (oddsNow && piece >= 0 && drawKey != drawShown) {
         drawShown = drawKey;
-        f64[] worths = pieceWorths(board, (Board[] after) => room.zen.forecasts(after));
+        f64[] worths = pieceWorths(board, (Board[] after) => room.ahead.all(after));
         f32[] values = f32[].filled(PIECE_COUNT, 0.0);
         for (i32 p = 0; pieceEasy && p < PIECE_COUNT; p++) { values[p] = pieceValue(net, board, p); }
         Draw d = Draw(piece, pieceLuck, pieceEasy, worths, pieceEasy ? betterOfTwo(values) : oddsOf(sharesOf(worths, pieceLuck)));
@@ -4914,7 +4923,9 @@ export async i32 main(Page page) {
         string saved = "{\"start\":\{started},\"seed\":\{gameSeed},\"move\":\{m.number},\"piece\":\{m.piece},\"choice\":\{m.choice},\"best\":\{m.best}"
                      + ",\"loss\":\{whole(m.loss)},\"rank\":\{m.rank},\"ms\":\{whole(m.ms)}"
                      + ",\"mine\":\{whole(judgeValue(m, m.choice) as f64)},\"top\":\{whole(judgeValue(m, m.best) as f64)}"
-                     + ",\"judge\":\"\{JUDGE}\",\"shift\":\{whole(m.shift)},\"score\":\{left.score},\"lines\":\{left.linesCleared},\"tetrises\":\{left.tetrises}," + m.how + "}";
+                     + ",\"judge\":\"\{JUDGE}\",\"shift\":\{whole(m.shift)},\"score\":\{left.score},\"lines\":\{left.linesCleared},\"tetrises\":\{left.tetrises}," + m.how
+                     // The piece after it, which a later network might deal otherwise.
+                     + (m.number == moves.len() && piece >= 0 ? ",\"nextPiece\":\{piece}" : "") + "}";
         auto kept = await origin.ok()!.request("POST", "/api/game/move", postHeaders(), saved.toBytes());
         i32 status = kept.isOk() ? kept.ok()!.status : 0;
         if (status == 409) {

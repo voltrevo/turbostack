@@ -16,7 +16,7 @@
   with deeper search and fitting to the labels, still with no human games. With one piece of lookahead, as the game
   judges, it scores 29,650 ± 122 on games 1–1,000 (v10: 28,039 ± 147 on the same games); searching two pieces ahead
   (`deep=4` there), 30,355 ± 94 on games 1–1,600, at about 35 s a game. The game judged with it before `nes-value`.
-- `nes-value.weights` — the judge's network, from [botreevo/turbostack](https://github.com/botreevo/turbostack)
+- `nes-value.weights` — the game's one network, for judging moves, scoring races and luck (`src/ahead.wac`), from [botreevo/turbostack](https://github.com/botreevo/turbostack)
   (`training/app` on its `training` branch, whose README says how it was made and measured): the `dual` network's shape
   with one output, told the pieces left rather than the lines. `SpatialNet.pieces` runs it (`src/spatial.wac`). As the
   game judges, one piece ahead from the three best, it scores 798 ± 75 more than dist5 on the same 4,000 games
