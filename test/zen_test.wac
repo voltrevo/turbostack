@@ -39,3 +39,16 @@ export string test_zen_room() {
   t.ok(r.times.len() == 4 && r.times.get(3) == 4000.0, "graph includes non-clearing moves");
   return t.report();
 }
+
+/** A board stacked to 15 rows with a hole in every one, where the forecast is far below zero. */
+export string test_nothing_to_come_is_the_least() {
+  Check t = Check.create();
+  Zen z = Zen.create();
+  Board b = Board.empty(130);
+  for (i32 i = 5; i < 20; i++) { for (i32 j = i % 2; j < 10; j += 2) { b.flip(i, j); } }
+  t.ok(z.forecast(b) < 0.0, "the network says less than none: \{z.forecast(b)}");
+  t.ok(z.toCome(b) == 0.0 && z.adjusted(b) == 0.0 - z.empty, "and it counts as none, the same as topping out");
+  t.ok(z.forecasts([b])[0] == z.forecast(b), "the odds of luck still go by what it says");
+  t.ok(z.toCome(Board.empty(130)) == z.empty, "above zero it is the forecast");
+  return t.report();
+}

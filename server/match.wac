@@ -273,7 +273,7 @@ export struct Match {
     s.log.push(at as~ i32);
     this.next(s);
     Zen zen = this.zen!;
-    s.credit = (s.over ? 0.0 : zen.forecast(s.board)) - zen.empty;
+    s.credit = (s.over ? 0.0 : zen.toCome(s.board)) - zen.empty;
     if (s.counted() != before) { s.scoredAt = at; }
     this.out.push("{\"t\":\"placed\",\"seat\":\{seat},\"n\":\{n},\"piece\":\{piece},\"grid\":\{p.grid},\"row\":\{p.row},\"col\":\{p.col}"
                   + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"over\":\{s.over},\"ms\":\{at}}");
