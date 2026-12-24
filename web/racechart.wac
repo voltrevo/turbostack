@@ -22,7 +22,10 @@ static f64 HALFWAY = 2500.0;
 static f64 LEAST_TOP = 1000.0;
 /** How far either side of a moment its score is averaged over, in ms, at the least. */
 static f64 REACH = 1200.0;
-/** No more often than this, in ms, however many moves there are; and when nobody moves, this often, as time still does. */
+/**
+ * No more often than this, in ms, however many moves there are, unless the places change: those are on the boards too, and
+ * have to agree. And when nobody moves, this often, as time still does.
+ */
 static f64 SOONEST = 250.0;
 static f64 LATEST = 1000.0;
 
@@ -157,9 +160,10 @@ export struct RaceChart {
   Element ground;
   Element[] ticks;
   Element[] tickWords;
-  /** When it was last drawn, how many moves had been made, and what else was drawn. */
+  /** When it was last drawn, how many moves had been made, everyone's order then, and what else was drawn. */
   f64 drawnAt;
   i32 moves;
+  i32[] order;
   string words;
   bool stale;
 
@@ -167,7 +171,7 @@ export struct RaceChart {
     box.attr("role", "img");
     Element svg = box.append("svg");
     svg.attr("aria-hidden", "true");
-    return RaceChart(box, svg, 0.0, 0.0, 0, -1, Element[](), Element[](), Element[](), Element[](), svg, Element[](), Element[](), 0.0, 0, "", true);
+    return RaceChart(box, svg, 0.0, 0.0, 0, -1, Element[](), Element[](), Element[](), Element[](), svg, Element[](), Element[](), 0.0, 0, i32[](), "", true);
   }
 
   void sized(this, f64 w, f64 h) {
@@ -210,10 +214,13 @@ export struct RaceChart {
     if (n == 0 || this.w < 40.0 || this.h < 40.0) { return false; }
     i32 moves = 0;
     for (i32 i = 0; i < n; i++) { moves += room.seats.get(i).count; }
+    bool moved = order.len() != this.order.len();
+    for (i32 x = 0; x < order.len() && !moved; x++) { moved = order[x] != this.order[x]; }
     f64 since = now - this.drawnAt;
-    if (!this.stale && since >= 0.0 && since < (moves == this.moves ? LATEST : SOONEST)) { return false; }
+    if (!this.stale && !moved && since >= 0.0 && since < (moves == this.moves ? LATEST : SOONEST)) { return false; }
     this.drawnAt = now;
     this.moves = moves;
+    this.order = order;
     this.stale = false;
     if (n != this.seats || room.you != this.you) { this.build(n, room.you); }
 
