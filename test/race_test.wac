@@ -154,3 +154,43 @@ export string test_ties_at_zero_go_by_full_score() {
   t.ok(m.standing()[0] == 0 && m.placed == 0, "nothing is settled before then");
   return t.report();
 }
+
+export string test_last_one_playing_below_zero_ends_the_match() {
+  Check t = Check.create();
+  Match m = Match.create(7);
+  for (i32 i = 0; i < 3; i++) { m.join("p", "", "p\{i}"); }
+  m.start(0 as i64);
+  m.tick(COUNT_MS);
+  auto a = m.seats.get(0);
+  auto b = m.seats.get(1);
+  auto c = m.seats.get(2);
+  m.award(0, 1000 as i64);
+  b.credit = -6000.0;
+  c.credit = -100.0;
+  m.tick(COUNT_MS + 2000 as i64);
+  t.ok(m.state == PLAYING, "two still playing, both below zero: it goes on");
+  b.over = true;
+  c.credit = 0.0;
+  m.tick(COUNT_MS + 3000 as i64);
+  t.ok(m.state == PLAYING, "the last one playing at zero plays on");
+  c.credit = 50.0;
+  m.tick(COUNT_MS + 4000 as i64);
+  t.ok(m.state == PLAYING, "and above it");
+  c.credit = -1.0;
+  m.tick(COUNT_MS + 5000 as i64);
+  t.ok(m.state == DONE, "falling below zero later ends it at once");
+  t.ok(a.place == 1 && c.place == 2 && b.place == 3, "the higher full score comes first");
+  // Ahead of the last one playing: a topped-out score above zero.
+  Match n = Match.create(7);
+  for (i32 i = 0; i < 2; i++) { n.join("p", "", "p\{i}"); }
+  n.start(0 as i64);
+  n.tick(COUNT_MS);
+  auto d = n.seats.get(0);
+  auto e = n.seats.get(1);
+  d.credit = -300.0;
+  e.credit = 40.0;
+  e.over = true;
+  n.tick(COUNT_MS + 1000 as i64);
+  t.ok(n.state == DONE && e.place == 1 && d.place == 2, "with two players, one topped out above zero");
+  return t.report();
+}

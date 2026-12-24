@@ -230,7 +230,7 @@ Node aboutArticle() {
           for the next 100 pieces, minus its forecast for an empty board. Negative scores count as zero in the race; if everyone left has topped out, full scores decide a tie at zero. The graph shows the full score.
           A top-out leaves zero future points. Handicaps multiply the whole result. First place goes to whoever leads the next player by 20 seconds, at their own pace, for
           ten seconds; then second place is raced for the same way, and so on. A board that tops out keeps its score
-          for the others to beat. There is no pause: a player who drops out can come back to their seat at any time,
+          for the others to beat. If only one player is still going and their score is below zero, the match ends there. There is no pause: a player who drops out can come back to their seat at any time,
           and the match goes on without them meanwhile.</p>
         <p>A room plays as many matches as its players like: when one ends, whoever started it can call a rematch,
           and players can join or leave before the next begins. They can also give anyone a handicap, a number
