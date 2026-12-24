@@ -1,43 +1,47 @@
 // Evening up a room: the luck (`src/luck.wac`) that should bring its players' paces together, from how fast each scores.
 //
 // **A pace** is points a second. A level of luck multiplies it by e^(1 / `LEVELS`), whoever plays: fitted to games played
-// by networks, and only for levels as far as `EVEN_MOST`, so nothing past that is suggested.
+// by networks. Half of what is between two players goes to each, so each gets 4 x ln(the ratio of their paces), in whole
+// steps.
 
 import { math } from "core";
-import { LUCK_HALF } from "./luck.wac";
 
 /** How many levels of luck multiply a pace by e. */
 static f64 LEVELS = 8.0;
-/** The most luck suggested, either way. */
-export static f64 EVEN_MOST = 3.5;
+/**
+ * The most luck suggested, either way: at first, and once matches have been played with luck. Starting lower keeps the
+ * weaker player from being favoured too much by paces that are still few.
+ */
+export static f64 EVEN_FIRST = 3.0;
+export static f64 EVEN_MOST = 4.0;
 
 /** What `pace`, made with luck of `level`, would have been without it. At or below 0 nothing can be said, and it stays. */
 export f64 plainPace(f64 pace, f64 level) { return pace > 0.0 ? pace * math.exp(0.0 - level / LEVELS) : pace; }
 
-/** `level` on the nearest step that is suggested, the same either side of 0. */
-f64 stepped(f64 level) {
+/** `level` on the nearest whole step no further than `most`, the same either side of 0. */
+f64 stepped(f64 level, f64 most) {
   f64 far = level < 0.0 ? 0.0 - level : level;
-  f64 to = (far / LUCK_HALF + 0.5).floor() * LUCK_HALF;
-  if (to > EVEN_MOST) { to = EVEN_MOST; }
+  f64 to = (far + 0.5).floor();
+  if (to > most) { to = most; }
   return to == 0.0 ? 0.0 : (level < 0.0 ? 0.0 - to : to);
 }
 
 /**
  * The luck for each of `paces`, without luck: the best is made worse and the worst better by the same amount, and the
  * rest are placed between them by their own distance. A pace of 0 or less is no distance that can be measured: it
- * counts as just far enough behind the best to need `EVEN_MOST` each way, or as the slowest above 0 where that is
- * further. With none above 0, nobody is given any.
+ * counts as just far enough behind the best to need `most` each way, or as the slowest above 0 where that is
+ * further. With none above 0, nobody is given any. Nobody is given more than `most` either way.
  */
-export f64[] evening(f64[] paces) {
+export f64[] evening(f64[] paces, f64 most) {
   f64 best = 0.0;
   for (f64 p in paces) { if (p > best) { best = p; } }
   f64[] out = f64[].filled(paces.len(), 0.0);
   if (!(best > 0.0)) { return out; }
   f64 widest = 0.0;
   for (i32 i = 0; i < paces.len(); i++) {
-    out[i] = paces[i] > 0.0 ? LEVELS * math.log(best / paces[i]) : 2.0 * EVEN_MOST;
+    out[i] = paces[i] > 0.0 ? LEVELS * math.log(best / paces[i]) : 2.0 * most;
     if (out[i] > widest) { widest = out[i]; }
   }
-  for (i32 i = 0; i < paces.len(); i++) { out[i] = stepped((paces[i] > 0.0 ? out[i] : widest) - widest / 2.0); }
+  for (i32 i = 0; i < paces.len(); i++) { out[i] = stepped((paces[i] > 0.0 ? out[i] : widest) - widest / 2.0, most); }
   return out;
 }

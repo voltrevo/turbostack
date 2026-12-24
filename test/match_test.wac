@@ -3,7 +3,7 @@
 import { math } from "core";
 import { Check } from "./check.wac";
 import { Board, Placement } from "../src/board.wac";
-import { EVEN_MOST, evening, plainPace } from "../src/even.wac";
+import { EVEN_FIRST, EVEN_MOST, evening, plainPace } from "../src/even.wac";
 import { evenOdds, firstOf } from "../src/luck.wac";
 import { raceTimes, secretOf } from "../src/race.wac";
 import { aheadAlone } from "../src/ahead.wac";
@@ -307,20 +307,25 @@ export string test_a_filter_is_the_rooms() {
 
 export string test_luck_that_evens_paces() {
   Check t = Check.create();
-  // Eight levels to a factor of e, half from the better and half to the worse.
-  f64[] two = evening([math.exp(0.25), 1.0]);
-  t.ok(two[0] == -1.0 && two[1] == 1.0, "two levels apart: \{two[0]}, \{two[1]}");
-  t.ok(evening([1.0, 1.05])[0] == 0.0, "too close for half a step");
-  f64[] far = evening([1.0, 100.0]);
-  t.ok(far[0] == EVEN_MOST && far[1] == 0.0 - EVEN_MOST, "no more than the most, however far apart");
-  f64[] three = evening([1.0, math.exp(0.375), math.exp(0.125)]);
-  t.ok(three[0] == 1.5 && three[1] == -1.5 && three[2] == 0.5, "between them by its own pace: \{three[2]}");
-  f64[] none = evening([-3.0, 5.0]);
-  t.ok(none[0] == EVEN_MOST && none[1] == 0.0 - EVEN_MOST, "one at or below zero");
-  f64[] flat = evening([-3.0, 0.0, -1.0]);
-  t.ok(flat[0] == 0.0 && flat[1] == 0.0 && flat[2] == 0.0, "nobody above it");
-  f64[] mixed = evening([math.exp(0.25), 0.0, 1.0, -8.0]);
-  t.ok(mixed[0] == 0.0 - EVEN_MOST && mixed[1] == EVEN_MOST && mixed[2] == 2.0 - EVEN_MOST && mixed[3] == EVEN_MOST, "some at or below it: \{mixed[0]}, \{mixed[2]}");
+  // Eight levels to a factor of e, half from the better and half to the worse, each rounded to a whole step.
+  for (f64[] c in [[0.9, 0.0], [1.1, 1.0], [2.9, 1.0], [3.1, 2.0], [4.9, 2.0], [5.1, 3.0], [6.9, 3.0], [7.1, 4.0], [8.9, 4.0], [30.0, 4.0]]) {
+    f64[] both = evening([math.exp(c[0] / 8.0), 1.0], EVEN_MOST);
+    t.ok(both[0] == 0.0 - c[1] && both[1] == c[1], "\{c[0]} levels apart: \{both[0]}, \{both[1]}");
+    f64 first = c[1] > EVEN_FIRST ? EVEN_FIRST : c[1];
+    f64[] start = evening([1.0, math.exp(c[0] / 8.0)], EVEN_FIRST);
+    t.ok(start[0] == first && start[1] == 0.0 - first, "and at first: \{start[0]}, \{start[1]}");
+  }
+  t.ok(EVEN_FIRST == 3.0 && EVEN_MOST == 4.0, "as far as three at first, and then four");
+  f64[] three = evening([1.0, math.exp(0.5), math.exp(0.125)], EVEN_MOST);
+  t.ok(three[0] == 2.0 && three[1] == -2.0 && three[2] == 1.0, "between them by its own pace: \{three[2]}");
+  f64[] flat = evening([-3.0, 0.0, -1.0], EVEN_MOST);
+  t.ok(flat[0] == 0.0 && flat[1] == 0.0 && flat[2] == 0.0, "nobody above zero");
+  for (f64 most in [EVEN_FIRST, EVEN_MOST]) {
+    f64[] none = evening([-3.0, 5.0], most);
+    t.ok(none[0] == most && none[1] == 0.0 - most, "one at or below zero");
+    f64[] mixed = evening([math.exp(0.25), 0.0, 1.0, -8.0], most);
+    t.ok(mixed[0] == 0.0 - most && mixed[1] == most && mixed[2] == 2.0 - most && mixed[3] == most, "some at or below it: \{mixed[0]}, \{mixed[2]}");
+  }
   f64 plain = plainPace(math.exp(0.25), 2.0);
   t.ok(plain > 0.999999 && plain < 1.000001 && plainPace(-4.0, 2.0) == -4.0, "what luck gave is taken off first");
   return t.report();
@@ -351,6 +356,36 @@ export string test_after_a_few_matches_luck_is_suggested() {
   m.quiet = true;
   t.ok(m.suggestion().len() == 0 && !m.level(), "unless the room has asked not to be");
   t.ok(played(m, [100, 100, 100]).quiet, "which it remembers");
+  return t.report();
+}
+
+export string test_the_first_suggestion_stops_sooner() {
+  Check t = Check.create();
+  Match m = Match.create(secretOf(7));
+  m.join("ann", "", "a");
+  m.join("bob", "", "b");
+  for (i32 i = 0; i < 3; i++) { m = played(m, [9000, 900]); }
+  f64[] to = m.suggestion();
+  t.ok(to.len() == 2 && to[0] == -3.0 && to[1] == 3.0, "three each way");
+  t.ok(m.level() && m.suggestion().len() == 0, "taken, it isn't raised at once");
+  for (i32 i = 0; i < 2; i++) { m = played(m, [9000, 900]); }
+  t.ok(m.suggestion().len() == 0, "nor after two matches with it");
+  m = played(m, [9000, 900]);
+  to = m.suggestion();
+  t.ok(to.len() == 2 && to[0] == -4.0 && to[1] == 4.0, "but after three it can go to four");
+  // Matches without luck don't count towards that, however many there are.
+  Match n = Match.create(secretOf(7));
+  n.join("ann", "", "a");
+  n.join("bob", "", "b");
+  for (i32 i = 0; i < 8; i++) { n = played(n, [9000, 900]); }
+  to = n.suggestion();
+  t.ok(to.len() == 2 && to[0] == -3.0 && to[1] == 3.0, "a room that never had luck starts at three");
+  // Too close to round to anything.
+  Match close = Match.create(secretOf(7));
+  close.join("ann", "", "a");
+  close.join("bob", "", "b");
+  for (i32 i = 0; i < 3; i++) { close = played(close, [1050, 1000]); }
+  t.ok(close.suggestion().len() == 0, "nothing for players who are close");
   return t.report();
 }
 

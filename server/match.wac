@@ -39,7 +39,7 @@
 import { Ahead, raceLead, racePoints, aheadAlone } from "../src/ahead.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
-import { evening, plainPace } from "../src/even.wac";
+import { EVEN_FIRST, EVEN_MOST, evening, plainPace } from "../src/even.wac";
 import { filterFrom } from "../src/filter.wac";
 import { luckFrom, luckNumber, racePiece } from "../src/luck.wac";
 import { raceTimes } from "../src/race.wac";
@@ -134,6 +134,8 @@ export struct Match {
   i32 games;
   Vec<string> paceOf;
   Vec<f64> paces;
+  /** How many of those matches anyone had luck in. */
+  i32 luckGames;
   /** Whether the room has been asked not to suggest luck again. */
   bool quiet;
   /** The percentage of bad moves every player here has filtered out; 0 for none. */
@@ -143,7 +145,7 @@ export struct Match {
 
   Match create(u8[] secret) {
     return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                 0, Vec.create(), Vec.create(), false, 0, null);
+                 0, Vec.create(), Vec.create(), 0, false, 0, null);
   }
 
   /**
@@ -153,7 +155,7 @@ export struct Match {
   Match? again(this, u8[] secret) {
     if (this.state != DONE) { return null; }
     Match next = Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.paceOf, this.paces, this.quiet, this.filter, this.ahead);
+                       this.games, this.paceOf, this.paces, this.luckGames, this.quiet, this.filter, this.ahead);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
       next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0, Vec.create()));
@@ -197,7 +199,8 @@ export struct Match {
   /**
    * The luck that should even up the room, a level a seat, going by each player's median pace (`evening`). Anyone who
    * has not played `SUGGEST_AFTER` matches here keeps the luck they have. Empty when fewer than two have, when the
-   * room has asked not to be told, or when it is what they all have already.
+   * room has asked not to be told, or when it is what they all have already. It goes to `EVEN_FIRST` until
+   * `SUGGEST_AFTER` matches have been played with luck, and to `EVEN_MOST` from then on.
    */
   f64[] suggestion(this) {
     if (this.quiet || this.state != LOBBY) { return f64[](); }
@@ -211,7 +214,7 @@ export struct Match {
       medians.push(n % 2 == 1 ? mine[n / 2] : (mine[n / 2 - 1] + mine[n / 2]) / 2.0);
     }
     if (known.len() < 2) { return f64[](); }
-    f64[] to = evening(medians.toArray());
+    f64[] to = evening(medians.toArray(), this.luckGames < SUGGEST_AFTER ? EVEN_FIRST : EVEN_MOST);
     f64[] out = f64[].filled(this.seats.len(), 0.0);
     for (i32 i = 0; i < out.len(); i++) { out[i] = this.seats.get(i).luck; }
     bool differs = false;
@@ -432,11 +435,14 @@ export struct Match {
     // First place decided: everyone has played this long, so this is where each player's pace is taken.
     if (this.placed == 1 && at > 0 as i64) {
       this.games++;
+      bool lucky = false;
       for (i32 i = 0; i < this.seats.len(); i++) {
         Seat each = this.seats.get(i);
+        if (each.luck != 0.0) { lucky = true; }
         this.paceOf.push(each.token);
         this.paces.push(plainPace(each.adjusted() * 1000.0 / (at as~ f64), each.luck));
       }
+      if (lucky) { this.luckGames++; }
     }
     s.place = this.placed;
     s.placedAt = at;
