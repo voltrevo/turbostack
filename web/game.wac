@@ -102,7 +102,7 @@ import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClas
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, shiftIn, textIn, luckOf, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
-import { LUCK_MOST, LUCK_STEP, betterOfTwo, dealBy, luckFrom, luckKind, luckNumber, luckSaid, luckOdds, luckText, oddsOf, chanceOf, pieceWorths, sharesOf } from "../src/luck.wac";
+import { LUCK_MOST, betterOfTwo, dealBy, luckDown, luckFrom, luckKind, luckNumber, luckSaid, luckSlid, luckStep, luckOdds, luckText, luckUp, oddsOf, chanceOf, pieceWorths, sharesOf } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
@@ -570,7 +570,6 @@ fn<void(f64)> luckSetter(Element row, string name, f64 level, fn<void(f64)> say,
   slide.attr("type", "range");
   slide.attr("min", luckNumber(0.0 - LUCK_MOST));
   slide.attr("max", luckNumber(LUCK_MOST));
-  slide.attr("step", luckNumber(LUCK_STEP));
   slide.attr("aria-label", "\{name}'s luck");
   Element shown = set.append("span");
   Element more = set.append("button");
@@ -583,6 +582,7 @@ fn<void(f64)> luckSetter(Element row, string name, f64 level, fn<void(f64)> say,
   };
   fn<void(f64)> settle = (f64 to) => {
     was = to;
+    slide.attr("step", luckNumber(luckStep(to)));
     slide.prop("value", luckNumber(to));
     show(to);
   };
@@ -592,18 +592,18 @@ fn<void(f64)> luckSetter(Element row, string name, f64 level, fn<void(f64)> say,
     ask(to);
   };
   settle(level);
-  less.on("click", Listen.none(), (ElementEvent e) => { choose(was - LUCK_STEP); });
-  more.on("click", Listen.none(), (ElementEvent e) => { choose(was + LUCK_STEP); });
+  less.on("click", Listen.none(), (ElementEvent e) => { choose(luckDown(was)); });
+  more.on("click", Listen.none(), (ElementEvent e) => { choose(luckUp(was)); });
   // A finger that lands on the slider to scroll the screen has moved it by then: what was set comes back.
   f64 held = level;
   slide.on("pointerdown", Listen.none(), (ElementEvent e) => { held = was; });
   slide.on("pointercancel", Listen.none(), (ElementEvent e) => { if (held != was) { choose(held); } else { settle(was); } });
   slide.on("input", Listen.none(), (ElementEvent e) => {
-    f64 to = luckFrom(parseNumber(e.value));
+    f64 to = luckSlid(parseNumber(e.value), was);
     // From past its end the slider can be dragged away and back with nothing changed, as far as it knows.
     if (held > LUCK_MOST || held < 0.0 - LUCK_MOST) { choose(to); } else { show(to); }
   });
-  slide.on("change", Listen.none(), (ElementEvent e) => { choose(luckFrom(parseNumber(e.value))); });
+  slide.on("change", Listen.none(), (ElementEvent e) => { choose(luckSlid(parseNumber(e.value), was)); });
   return (f64 to) => { if (to != was) { settle(to); } };
 }
 
@@ -2138,7 +2138,7 @@ export async i32 main(Page page) {
   luckSlide.attr("type", "range");
   luckSlide.attr("min", luckNumber(0.0 - LUCK_MOST));
   luckSlide.attr("max", luckNumber(LUCK_MOST));
-  luckSlide.attr("step", luckNumber(LUCK_STEP));
+  luckSlide.attr("step", "1");
   luckSlide.attr("aria-label", "Luck");
   Element luckMore = luckSet.append("button");
   luckMore.attr("type", "button");
@@ -2170,7 +2170,7 @@ export async i32 main(Page page) {
   whyCard.append("h2").text("How luck works");
   string[] whyText = ["Every time a piece is dealt, the game works out how well each of the seven would suit your board. Luck tilts the odds towards the better ones, or the worse ones below zero. At 0, all seven are equally likely.",
                       "It never looks at how lucky you’ve been, so there’s no target: a kind game can still go badly.",
-                      "How much it adds up to: at +1, an average game is about as lucky as your luckiest 1 in 6. At +2, your luckiest 1 in 40. Below zero it’s the same for bad luck. Past 2 the tilt keeps growing, until you nearly always get the best piece, or the worst.",
+                      "How much it adds up to: at +1, an average game is about as lucky as your luckiest 1 in 6. At +2, your luckiest 1 in 40. Below zero it’s the same for bad luck. The tilt keeps growing after that, and well past 4 you nearly always get the best piece, or the worst.",
                       "Changes start from the next piece. The expected score assumes an even deal."];
   for (string line in whyText) { whyCard.append("p").text(line); }
   Element whyDone = whyCard.append("button");
@@ -2721,9 +2721,9 @@ export async i32 main(Page page) {
     luckMoved = true;
     helpChanged = true;
   };
-  luckSlide.on("input", Listen.none(), (ElementEvent e) => { setLuck(luckFrom(parseNumber(e.value))); });
-  luckLess.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luck - LUCK_STEP) == luck - LUCK_STEP) { setLuck(luck - LUCK_STEP); } });
-  luckMore.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luck + LUCK_STEP) == luck + LUCK_STEP) { setLuck(luck + LUCK_STEP); } });
+  luckSlide.on("input", Listen.none(), (ElementEvent e) => { setLuck(luckSlid(parseNumber(e.value), luck)); });
+  luckLess.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luckDown(luck)) == luckDown(luck)) { setLuck(luckDown(luck)); } });
+  luckMore.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luckUp(luck)) == luckUp(luck)) { setLuck(luckUp(luck)); } });
   filterPick.on("input", Listen.none(), (ElementEvent e) => { filter = filterFrom(parseInt(e.value)); helpChanged = true; });
   undoButton.on("click", Listen.none(), (ElementEvent e) => { undoAsked = true; });
   app.on("keydown", Listen.none(), (ElementEvent e) => {
@@ -2902,6 +2902,7 @@ export async i32 main(Page page) {
     if (kept.len() > 1) { luckSetAt = kept[1]; }
     if (luck != 0.0) { easyOn = false; }
   }
+  luckSlide.attr("step", luckNumber(luckStep(luck)));
   luckSlide.prop("value", luckNumber(luck));
   luckShown.text(luckText(luck));
   luckWord.text(luckKind(luck));
@@ -3629,6 +3630,7 @@ export async i32 main(Page page) {
       toggles[1].attr("aria-pressed", showAI ? "true" : "false");
       toggles[2].attr("aria-pressed", warnOn ? "true" : "false");
       toggles[3].attr("aria-pressed", easyOn ? "true" : "false");
+      luckSlide.attr("step", luckNumber(luckStep(luck)));
       luckSlide.prop("value", luckNumber(luck));
       luckShown.text(luckText(luck));
       luckWord.text(luckKind(luck));
