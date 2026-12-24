@@ -4,7 +4,7 @@
 // by networks, and only for levels as far as `EVEN_MOST`, so nothing past that is suggested.
 
 import { math } from "core";
-import { LUCK_STEP } from "./luck.wac";
+import { LUCK_HALF } from "./luck.wac";
 
 /** How many levels of luck multiply a pace by e. */
 static f64 LEVELS = 8.0;
@@ -17,7 +17,7 @@ export f64 plainPace(f64 pace, f64 level) { return pace > 0.0 ? pace * math.exp(
 /** `level` on the nearest step that is suggested, the same either side of 0. */
 f64 stepped(f64 level) {
   f64 far = level < 0.0 ? 0.0 - level : level;
-  f64 to = (far / LUCK_STEP + 0.5).floor() * LUCK_STEP;
+  f64 to = (far / LUCK_HALF + 0.5).floor() * LUCK_HALF;
   if (to > EVEN_MOST) { to = EVEN_MOST; }
   return to == 0.0 ? 0.0 : (level < 0.0 ? 0.0 - to : to);
 }
