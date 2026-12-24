@@ -7,8 +7,8 @@
 //
 // **The odds** go by what each piece could make of the board: the best, over its landings, of the points it scores and
 // those a judge forecasts from the board it leaves. A piece's odds are in proportion to e to the power of that, in
-// units of `LUCK_POINTS`, times the level's pull. The units and the pulls were fitted to games judged by Zen
-// (`src/zen.wac`): another judge would need its own.
+// units of `LUCK_POINTS`, times the level's pull. The units and the pulls belong to that judge
+// (`src/ahead.wac`): another would need its own.
 
 import { math } from "core";
 import { Pieces } from "./game.wac";

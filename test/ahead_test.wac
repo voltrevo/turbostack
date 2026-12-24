@@ -1,0 +1,111 @@
+// The points to come that a match is scored by.
+import { Check } from "./check.wac";
+import { Board } from "../src/board.wac";
+import { Ahead, pointsFrom, aheadAlone } from "../src/ahead.wac";
+import { parseInt, splitOn } from "../src/text.wac";
+import { Rival } from "../web/room.wac";
+
+// A board a line: what it is, and its rows from the top.
+static string BOARDS = """
+empty board;0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+a strong game;0,0,0,0,0,0,0,0,0,0,0,0,736,992,992,1020,956,1022,1022,1022
+a strong game;0,0,0,0,0,0,0,0,0,0,48,48,48,48,120,124,1020,1020,1020,1022
+a strong game;0,0,0,0,0,0,0,0,0,0,0,0,512,1020,1020,1022,1022,1022,1022,1022
+a strong game;0,0,0,0,0,0,0,0,0,0,0,0,0,2,54,1022,1022,1022,1022,1022
+a game with slips;0,0,0,0,0,0,0,0,0,0,0,512,512,640,896,950,959,959,1022,1022
+a game with slips;0,0,0,0,0,0,0,0,520,922,926,943,1007,1011,631,991,479,990,1022,1022
+a game with slips;0,0,0,0,0,0,0,0,32,48,60,60,62,639,638,638,1022,1022,1022,1022
+a game with slips;0,0,0,0,0,0,0,0,1,737,997,941,959,895,987,959,1022,1022,1022,1018
+a tall stack;0,0,0,0,0,0,56,312,828,958,959,1022,959,1014,894,1022,1011,942,1022,964
+a tall stack;0,0,0,0,0,0,4,12,140,204,204,204,204,972,988,988,1020,1020,1022,1022
+a tall stack;0,0,0,0,0,0,704,960,960,1008,1016,1008,1016,1016,1008,1020,1020,1022,1022,1018
+about to top out;0,0,0,0,0,8,764,767,1017,638,639,1019,1017,1017,1009,1011,250,767,639,570
+about to top out;0,0,0,0,0,416,1011,1011,975,856,728,991,635,635,1019,922,1006,1022,991,1021
+about to top out;0,0,0,0,0,27,63,494,511,990,991,1015,1011,1015,1007,895,1007,1003,1019,1019
+about to top out;0,0,0,0,0,639,600,560,799,983,1020,820,827,831,959,1022,1022,998,1022,1022
+about to top out;0,0,0,0,0,385,1007,511,1019,497,1021,543,795,911,959,575,1022,1022,1022,1022
+about to top out, far below 0;0,0,0,0,0,8,447,503,991,1014,991,1016,888,1022,943,1006,475,507,511,935
+about to top out, far below 0;0,0,0,0,0,475,478,1012,692,950,1020,1020,639,1016,504,508,508,508,508,504
+random junk;0,0,0,0,0,0,0,0,0,0,0,0,389,41,358,878,349,874,618,1007
+random junk;0,0,0,0,0,512,512,512,640,708,879,616,865,293,257,769,964,390,335,251
+""";
+/** What the network says of each with 100 pieces left, worked out elsewhere in 64 bits from its weights as trained. */
+static f64[] SAID = [
+  7.740217208862305, 7.986807823181152, 8.512025833129883, 9.377786636352539,
+  9.081550598144531, 8.193495750427246, 4.2007737159729, 8.596680641174316,
+  4.806075096130371, 2.275282621383667, 7.890883922576904, 8.026762008666992,
+  0.32357174158096313, 0.35578927397727966, -0.030098702758550644, -1.418416976928711,
+  0.1615615040063858, -1.8415526151657104, -4.360530376434326, 2.9093434810638428,
+  1.5676277875900269
+];
+/** And the points to come that makes. Both are written here rather than read from text, which would lose the last bit. */
+static f64[] POINTS = [
+  7740.5401837375275, 7987.120827085077, 8512.319525112734, 9378.053216200442,
+  9081.825873186677, 8193.80085913601, 4201.368760146055, 8596.971441256308,
+  4806.595214819021, 2276.3808558875876, 7891.200731144469, 8027.073454677062,
+  331.1218326752342, 362.6823580886089, 37.16638357616599, 1.7603435598730899,
+  175.7835408791062, 1.356550852368743, 0.5732493915520109, 2910.202527805818,
+  1569.2209348292154
+];
+
+export string test_points_to_come() {
+  Check t = Check.create();
+  Ahead a = aheadAlone();
+  i32 seen = 0;
+  f64 worst = 0.0;
+  for (string line in splitOn(BOARDS, 10 as u8)) {
+    string[] part = splitOn(line, 59 as u8);
+    if (part.len() != 2) { continue; }
+    seen++;
+    Board b = Board.empty(130);
+    string[] rows = splitOn(part[1], 44 as u8);
+    for (i32 i = 0; i < 20; i++) {
+      for (i32 j = 0; j < 10; j++) { if ((parseInt(rows[i]) & (1 << (9 - j))) != 0) { b.flip(i, j); } }
+    }
+    f64 said = SAID[seen - 1];
+    t.ok(pointsFrom(said as~ f32) == POINTS[seen - 1], "the curve, to the last bit: " + part[0] + " \{seen}");
+    f64 off = ((a.net.aheadOf(b) as f64) - said).abs();
+    if (off > worst) { worst = off; }
+    t.ok(a.toCome(b) > 0.0, "always something to come");
+    // The judge's own answers come from the same tables, so asking for one must not disturb the other.
+    a.net.value(b, 40, 0);
+    t.ok(a.toCome(b) == pointsFrom(a.net.aheadOf(b)), "the same again");
+  }
+  t.ok(seen == 21, "every board: \{seen}");
+  // The weights here are packed into 16 bits each, which moves an answer by a point or so.
+  t.ok(worst < 0.002, "furthest from the network as it was trained: \{worst} thousand points");
+  return t.report();
+}
+
+export string test_nothing_to_come() {
+  Check t = Check.create();
+  Ahead a = aheadAlone();
+  Board b = Board.empty(130);
+  t.ok(a.adjusted(b) == 0.0, "an empty board is level");
+  t.ok((a.empty - 7740.540).abs() < 1.5, "worth of an empty board: \{a.empty}");
+  b.linesCleared = 130;
+  b.finished = true;
+  t.ok(a.toCome(b) == a.empty, "a line limit does not end a match");
+  b = Board.empty(130);
+  b.flip(4, 0);
+  t.ok(a.toCome(b) == 0.0 && a.adjusted(b) == 0.0 - a.empty, "topping out does");
+  t.ok(a.all([b, Board.empty(130)])[0] == 0.0 && a.all([b, Board.empty(130)])[1] == a.empty, "and luck goes by the same");
+  return t.report();
+}
+
+export string test_score_after_every_move() {
+  Check t = Check.create();
+  Ahead a = aheadAlone();
+  Rival r = Rival.named(a, "Player", true);
+  r.played(1, 0, 0x00f0, 17, 0, 1000.0);
+  r.played(1, 0, 0x00f0, 17, 0, 1000.0);
+  i32 first = r.shown();
+  t.ok(r.countedScores().len() == 1 && first > 0 && first == a.adjusted(r.board).round() as~ i32, "one adjusted point per move: \{first}");
+  t.ok(r.scoredAt() == 1000.0 && r.board.score == 0, "board value counts before a clear");
+  r.played(2, 0, 0x00f0, 17, 4, 2000.0);
+  r.played(3, 1, 0x0660, 17, 7, 3000.0);
+  r.played(4, 0, 0x00f0, 17, 6, 4000.0);
+  t.ok(r.shown() == a.adjusted(r.board).round() as~ i32 && r.board.score == 40, "tiebreak follows the race score");
+  t.ok(r.times.len() == 4 && r.times.get(3) == 4000.0, "graph includes non-clearing moves");
+  return t.report();
+}

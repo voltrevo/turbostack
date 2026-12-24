@@ -4,6 +4,7 @@ import { Check } from "./check.wac";
 import { Board, Placement } from "../src/board.wac";
 import { evenOdds, firstOf } from "../src/luck.wac";
 import { raceTimes, secretOf } from "../src/race.wac";
+import { aheadAlone } from "../src/ahead.wac";
 import { RoomView } from "../web/room.wac";
 import { COUNT_MS, DONE, LOBBY, MAX_SEATS, Match, PLAYING, Seat } from "../server/match.wac";
 
@@ -223,7 +224,7 @@ export string test_luck_is_the_hosts_to_set_and_leaves_scores_plain() {
   m.join("bob", "", "b");
   t.ok(m.lucky(1, 1.5) && !m.lucky(5, 1.5) && !m.lucky(-1, 1.5), "set for a seat there is");
   t.ok(!m.lucky(1, 0.3) && !m.lucky(1, 2000000.0) && m.seats.get(1).luck == 1.5, "to a level there is");
-  RoomView seen = RoomView.create();
+  RoomView seen = RoomView.by(aheadAlone());
   seen.hear(m.snapshot(0 as i64), 0.0);
   t.ok(seen.seats.get(0).luck == 0.0 && seen.seats.get(1).luck == 1.5, "and the room is told");
   m.lucky(1, -2.0);
@@ -374,7 +375,7 @@ export string test_luck_evening_out_is_the_rooms() {
   Match m = Match.create(secretOf(7));
   m.join("ann", "", "a");
   m.join("bob", "", "b");
-  RoomView seen = RoomView.create();
+  RoomView seen = RoomView.by(aheadAlone());
   seen.hear(m.snapshot(0 as i64), 0.0);
   t.ok(!m.evens && !seen.evens, "off to begin with");
   t.ok(lucks(played(m, [300, 100])) == "0 0", "and then nothing moves");
@@ -396,7 +397,7 @@ export string test_a_filter_is_the_rooms() {
   Match m = Match.create(secretOf(7));
   m.join("ann", "", "a");
   m.join("bob", "", "b");
-  RoomView seen = RoomView.create();
+  RoomView seen = RoomView.by(aheadAlone());
   seen.hear(m.snapshot(0 as i64), 0.0);
   t.ok(seen.filter == 0, "none to begin with");
   t.ok(m.filtered(80) && !m.filtered(85) && !m.filtered(100) && !m.filtered(-10) && m.filter == 80, "only one that is offered");
@@ -406,7 +407,7 @@ export string test_a_filter_is_the_rooms() {
   m.start(0 as i64);
   t.ok(!m.filtered(20) && m.filter == 50, "not once the match has started");
   m.tick(COUNT_MS);
-  RoomView back = RoomView.create();
+  RoomView back = RoomView.by(aheadAlone());
   back.hear(m.snapshot(COUNT_MS), 0.0);
   t.ok(back.filter == 50, "told to a player who comes back");
   seen.hear("{\"t\":\"room\",\"state\":0,\"seats\":[]}", 0.0);

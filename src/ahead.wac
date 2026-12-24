@@ -1,0 +1,59 @@
+// What a match is scored by: the points on the board, and those to come in the next 100 pieces, less the same for an
+// empty board. The pages and the server each work it out, and have to get the same bits, so it is the judge's own
+// network (`src/judgenet.wac`), run by the same code, and sums that are rounded the same everywhere.
+//
+// **The points to come are never below none.** On a nearly full board the network says less than nothing, which cannot
+// happen, and topping out would then raise the score. So what it says goes through a curve that is all but the same
+// number where there is plenty to come, falls towards none without reaching it, and keeps any two boards in the same
+// order. Luck (`src/luck.wac`) goes by the same points; choosing and judging moves go by what the network says.
+
+import { Board, MIN_TOP } from "./board.wac";
+import { judgeNet } from "./judgenet.wac";
+import { SpatialNet } from "./spatial.wac";
+
+export static string AHEAD_NOTE = "Score plus the next 100 pieces’ predicted points, minus the same forecast on an empty board. This can fall below zero.";
+
+/** The points to come when the network says `x` thousand. */
+export f64 pointsFrom(f32 x) {
+  f64 a = x as f64;
+  return 500.0 * (a + (a * a + 0.01).sqrt());
+}
+
+export struct Ahead {
+  SpatialNet net;
+  /** The points to come on an empty board. */
+  f64 empty;
+
+  /** By `net`, which is `judgeNet()`: a page has one already, and it is slow to make. */
+  Ahead by(SpatialNet net) { return Ahead(net, pointsFrom(net.aheadOf(Board.empty(130)))); }
+
+  /** The points to come on `b`: none once it has topped out. A line limit alone does not end a match. */
+  f64 toCome(this, Board b) { return b.maxHeight() > 20 - MIN_TOP ? 0.0 : pointsFrom(this.net.aheadOf(b)); }
+
+  /** The same for each of `bs`, as luck wants them. */
+  f64[] all(this, Board[] bs) {
+    f64[] out = f64[].filled(bs.len(), 0.0);
+    for (i32 k = 0; k < bs.len(); k++) { out[k] = this.toCome(bs[k]); }
+    return out;
+  }
+
+  /** `b`'s score in a match, added up in the order the server does (`Seat.adjusted`). */
+  f64 adjusted(this, Board b) { return (b.score as f64) + (this.toCome(b) - this.empty); }
+}
+
+/**
+ * One with a network of its own. Not `Ahead`'s own constructor, as whatever holds an `Ahead` would then carry the
+ * network's weights: the page a room is watched on has none (`RoomView.watching`).
+ */
+export Ahead aheadAlone() { return Ahead.by(judgeNet()); }
+
+/** Only comparisons use the floor. Keep the signed value for display and analysis. */
+export f64 racePoints(f64 adjusted) {
+  return adjusted > 0.0 ? adjusted : 0.0;
+}
+
+/** Signed gap in milliseconds, using each player's nonnegative race points. */
+export f64 raceLead(f64 ms, f64 left, f64 right) {
+  f64 ahead = left > right ? left : right;
+  return ms * (left - right) / (ahead + 1200.0);
+}

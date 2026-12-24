@@ -1,7 +1,7 @@
 // A side in a local AI match. Score once per placement, never once per frame.
 // The signed score drives labels and replays. The room rules decide the race.
 import { Board } from "../src/board.wac";
-import { Zen, racePoints, raceLead } from "../src/zen.wac";
+import { Ahead, racePoints, raceLead } from "../src/ahead.wac";
 
 export struct RaceSide {
   f64 signedScore;
@@ -11,9 +11,9 @@ export struct RaceSide {
   f64 counted(this) { return racePoints(this.signedScore); }
   i32 shown(this) { return this.signedScore.round() as~ i32; }
 
-  void placed(this, Zen zen, Board after, f64 ms) {
+  void placed(this, Ahead ahead, Board after, f64 ms) {
     f64 before = this.counted();
-    this.signedScore = zen.adjusted(after);
+    this.signedScore = ahead.adjusted(after);
     if (this.counted() != before) { this.reached = ms; }
   }
 

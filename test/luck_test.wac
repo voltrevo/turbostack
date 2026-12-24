@@ -2,7 +2,7 @@ import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
 import { LUCK_HALF, LUCK_MOST, ODDS, betterOfTwo, chanceOf, dealBy, evenOdds, luckDown, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckSlid, luckStep, luckText, luckUp, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
-import { Zen } from "../src/zen.wac";
+import { Ahead, aheadAlone } from "../src/ahead.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
 export string test_even_deal() {
@@ -92,11 +92,11 @@ export string test_shown_odds() {
 
 export string test_board_odds() {
   Check t = Check.create();
-  Zen z = Zen.create();
-  fn<f64[](Board[])> future = (Board[] after) => z.forecasts(after);
-  // Four rows with a well on the right: only the I clears them.
+  Ahead z = aheadAlone();
+  fn<f64[](Board[])> future = (Board[] after) => z.all(after);
+  // Six rows with a well on the right: only the I clears four of them.
   Board well = Board.empty(130);
-  for (i32 i = 16; i < 20; i++) { for (i32 j = 0; j < 9; j++) { well.flip(i, j); } }
+  for (i32 i = 14; i < 20; i++) { for (i32 j = 0; j < 9; j++) { well.flip(i, j); } }
   f64[] worth = pieceWorths(well, future);
   for (i32 p = 1; p < PIECE_COUNT; p++) { t.ok(worth[0] > worth[p], "the I is worth the most"); }
   i32 before = 0;

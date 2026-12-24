@@ -231,7 +231,7 @@ export async i32 main(Page page) {
   Result<Origin, string> origin = await Origin.of(page.sys);
 
   string code = codeOf(page.location());
-  RoomView room = RoomView.create();
+  RoomView room = RoomView.watching();
   OriginSocket[] sock = OriginSocket[]();
   Ticket<Message>[] next = Ticket<Message>[]();
   f64 retryAt = 0.0;
@@ -271,12 +271,12 @@ export async i32 main(Page page) {
       if (opened.isOk()) {
         sock = [opened.ok()!];
         next = [sock[0].next()];
-        room = RoomView.create();
+        room = RoomView.watching();
         tiles = Element[]();
         while (grid.kids.len() > 0) { grid.kidAt(0).remove(); }
         arranged = "";
         trouble = "";
-        sock[0].send("{\"t\":\"hello\",\"watch\":1}");
+        sock[0].send("{\"t\":\"hello\",\"scores\":1,\"watch\":1}");
       } else {
         retryAt = now + 2000.0;
         // A room that has never answered is most likely not one; one that has is most likely coming back.

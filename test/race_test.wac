@@ -2,10 +2,11 @@
 import { secretOf } from "../src/race.wac";
 import { Check } from "./check.wac";
 import { Match, COUNT_MS, PLAYING, DONE } from "../server/match.wac";
-import { RoomView } from "../web/room.wac";
+import { aheadAlone } from "../src/ahead.wac";
+import { Rival, RoomView } from "../web/room.wac";
 import { recordedScore } from "../web/lines.wac";
 
-export string test_room_zen_roundtrip() {
+export string test_room_score_roundtrip() {
   Check t = Check.create();
   for (i32 seats in [2, 8]) {
     Match m = Match.create(secretOf(7));
@@ -16,7 +17,7 @@ export string test_room_zen_roundtrip() {
     i64 now = COUNT_MS;
     m.tick(now);
     m.out.clear();
-    RoomView live = RoomView.create();
+    RoomView live = RoomView.by(aheadAlone());
     live.hear(m.snapshot(now), 0.0);
     for (i32 n = 1; n <= 100 && m.state == PLAYING; n++) {
       for (i32 i = 0; i < seats && m.state == PLAYING; i++) {
@@ -35,13 +36,13 @@ export string test_room_zen_roundtrip() {
         m.out.clear();
         t.ok(b.count == a.count() && b.board.compact() == a.board.compact(), "accepted exactly once");
         t.ok(b.shown() == a.shown() && b.counted() == a.counted() && b.scoredAt() == (a.scoredAt as~ f64), "race score and tiebreak agree");
-        t.ok(b.scores.get(n - 1) == live.zen.adjusted(a.board), "correct board evaluated");
+        t.ok(b.scores.get(n - 1) == live.ahead!.adjusted(a.board), "correct board evaluated");
         if (n == 1) { t.ok(a.board.score == 0 && a.shown() != 0, "a placement without a clear scores"); }
-        if (a.over) { t.ok(a.credit == 0.0 - live.zen.empty, "top-out has no continuation"); }
+        if (a.over) { t.ok(a.credit == 0.0 - live.ahead!.empty, "top-out has no continuation"); }
       }
     }
     t.ok(m.state == DONE, "match finished");
-    RoomView replay = RoomView.create();
+    RoomView replay = RoomView.by(aheadAlone());
     replay.hear(m.snapshot(now), now as~ f64);
     for (i32 i = 0; i < seats; i++) {
       auto a = live.seats.get(i);
@@ -166,5 +167,49 @@ export string test_ties_at_zero_go_by_full_score() {
   b.credit = -1.0;
   m.tick(COUNT_MS + 5000 as i64);
   t.ok(m.state == DONE && c.place == 1 && b.place == 2 && a.place == 3, "falling below zero ends it, by full score");
+  return t.report();
+}
+
+/** A page that only watches shows the server's scores: from the start, or from a snapshot halfway, with the whole graph. */
+export string test_a_watcher_is_told_every_score() {
+  Check t = Check.create();
+  Match m = Match.create(secretOf(7));
+  for (i32 i = 0; i < 3; i++) { m.join("p\{i}", "", "t\{i}"); }
+  m.lucky(1, 2.0);
+  m.start(0 as i64);
+  i64 now = COUNT_MS;
+  m.tick(now);
+  m.out.clear();
+  RoomView player = RoomView.by(aheadAlone());
+  RoomView watcher = RoomView.watching();
+  RoomView late = RoomView.watching();
+  player.hear(m.snapshot(now), 0.0);
+  watcher.hear(m.snapshot(now), 0.0);
+  for (i32 n = 1; n <= 60 && m.state == PLAYING; n++) {
+    if (n == 8) { late.hear(m.snapshot(now), now as~ f64); }
+    for (i32 i = 0; i < 3 && m.state == PLAYING; i++) {
+      auto s = m.seats.get(i);
+      if (s.over || s.place > 0) { continue; }
+      now += 150 as i64;
+      t.ok(m.move(i, n, (n * 7) % s.board.placements(s.piece).len(), s.piece, now) == "", "legal move");
+      for (string line in m.out.toArray()) {
+        for (RoomView v in [player, watcher, late]) { v.hear(line, now as~ f64); }
+      }
+      m.out.clear();
+    }
+  }
+  RoomView after = RoomView.watching();
+  after.hear(m.snapshot(now), now as~ f64);
+  t.ok(watcher.ahead is null && m.seats.get(0).count() > 10, "no network, and moves to show");
+  for (i32 i = 0; i < 3; i++) {
+    i32[] want = player.seats.get(i).countedScores().toArray();
+    t.ok(want.len() == m.seats.get(i).count(), "a score a move");
+    for (RoomView v in [watcher, late, after]) {
+      Rival r = v.seats.get(i);
+      i32[] got = r.countedScores().toArray();
+      t.ok(got.len() == want.len() && r.times.len() == want.len() && r.shown() == m.seats.get(i).shown(), "the whole graph");
+      for (i32 k = 0; k < got.len() && k < want.len(); k++) { t.ok(got[k] == want[k], "score \{k + 1} of player \{i}"); }
+    }
+  }
   return t.report();
 }

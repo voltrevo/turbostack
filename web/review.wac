@@ -19,8 +19,8 @@ import { Pieces } from "../src/game.wac";
 import { luckSaid } from "../src/luck.wac";
 import { SpatialNet } from "../src/spatial.wac";
 import { parseInt, parseNumber } from "../src/text.wac";
-import { judgeNet } from "./judgenet.wac";
-import { ZEN_NOTE, Zen } from "../src/zen.wac";
+import { JUDGE, judgeNet } from "../src/judgenet.wac";
+import { AHEAD_NOTE, Ahead } from "../src/ahead.wac";
 import { ROWS, cellsOf, coloured, drawScores, nearestTo, ordinal, px, raceAt, raceX, render, svgPart, thousands, whole } from "./draw.wac";
 import { ENDLESS, GRADE_BOUNDS, NONE, bestOf, forecast, gradeClassFor, gradeFor, lookValue, topOf } from "./judge.wac";
 import { recordedAiScore, recordedScore, ago, numberIn, shiftIn, pushLines, textIn, luckOf, handicapOf, handicapShown } from "./lines.wac";
@@ -436,7 +436,7 @@ export async i32 reviewMain(Page page, string style, string where) {
   Element adjustedDd = adjustedRow.append("dd");
   Element note = nowCard.append("p");
   note.attr("class", "note");
-  note.text(ZEN_NOTE);
+  note.text(AHEAD_NOTE);
 
   Element othersCard = panel.append("section");
   othersCard.attr("class", "card hidden");
@@ -512,7 +512,9 @@ export async i32 reviewMain(Page page, string style, string where) {
     if (got.isOk() && got.ok()!.status == 200) { pushLines(history, got.ok()!.text()); }
   }
   f64 serverNow = history.len() > 0 ? numberIn(history.get(0), "now") : 0.0;
-  bool zenRace = false;
+  bool raced = false;
+  // Whether its scores were worked out by another network than today's, so that the graph's are not the ones it was played by.
+  bool rescored = false;
   bool handicapped = false;
   if (kind == "g-") {
     Vec<string> rows = Vec.create();
@@ -552,8 +554,11 @@ export async i32 reviewMain(Page page, string style, string where) {
       if (numberIn(versus, "end") > 0.0 && serverNow > 0.0) { when = " · " + ago(serverNow - numberIn(versus, "end")); }
       else if (solo.len() > 0 && serverNow > 0.0) { when = " · " + ago(serverNow - numberIn(solo, "end")); }
       if (versus.len() > 0 || aiLog.len() > 0) {
-        zenRace = versus.indexOf("\"aiRaceScore\":") >= 0;
-        if (zenRace) { mine.score = recordedScore(versus); }
+        raced = versus.indexOf("\"aiRaceScore\":") >= 0;
+        if (raced) {
+          mine.score = recordedScore(versus);
+          rescored = textIn(versus, "judge") != JUDGE;
+        }
         i32 won = versus.len() > 0 ? whole(numberIn(versus, "won")) : -1;
         title.text("A match against the AI" + (versus.len() > 0 ? " at level \{whole(numberIn(versus, "level"))}" : ""));
         mine.note = won == 1 ? "won" : (won == 2 ? "drew" : (won == 0 ? "lost" : ""));
@@ -562,7 +567,7 @@ export async i32 reviewMain(Page page, string style, string where) {
         if (aiLog.len() > 0) {
           Side ai = sideOfLog("The AI", numbersOf(aiLog), Pieces.seeded(seed));
           ai.model = true;
-          if (zenRace) { ai.score = recordedAiScore(versus); }
+          if (raced) { ai.score = recordedAiScore(versus); }
           if (mine.steps.len() == 0) {
             if (ai.steps.len() > 0) { sideAsked = 1; }
             else { said = "No playable moves were recorded."; }
@@ -597,7 +602,8 @@ export async i32 reviewMain(Page page, string style, string where) {
         side.you = who.indexOf("\"you\":true") >= 0;
         side.handicap = handicapOf(who);
         if (who.indexOf("\"raceScore\":") >= 0) {
-          zenRace = true;
+          raced = true;
+          if (textIn(who, "judge") != JUDGE) { rescored = true; }
           side.score = recordedScore(who);
         }
         if (side.handicap != 1.0) { handicapped = true; }
@@ -659,10 +665,12 @@ export async i32 reviewMain(Page page, string style, string where) {
       otherTiles[i] = tile;
     }
   }
-  if (zenRace) { note.text(ZEN_NOTE + (handicapped ? " Handicaps apply to the full score." : "") + " Negative scores count as zero in the race."); }
+  if (raced) { note.text(AHEAD_NOTE + (handicapped ? " Handicaps apply to the full score." : "") + " Negative scores count as zero in the race."); }
+  // Said beside the result, as the graph under it may well end on another number.
+  if (rescored) { sub.appendText(" · Scored by an earlier forecast: the result stands, but the graph uses today’s."); }
   // A match's score is the board-adjusted one already.
-  adjustedRow.attr("class", zenRace ? "hidden" : "");
-  Zen zen = Zen.create();
+  adjustedRow.attr("class", raced ? "hidden" : "");
+  Ahead ahead = Ahead.by(net);
   string[] who = string[].filled(sides.len(), "");
   Vec<i32>[] sc = Vec<i32>[].filled(sides.len(), Vec.create());
   Vec<f64>[] tm = Vec<f64>[].filled(sides.len(), Vec.create());
@@ -674,7 +682,7 @@ export async i32 reviewMain(Page page, string style, string where) {
     Vec<f64> times = Vec.create();
     for (i32 k = 0; k < side.steps.len(); k++) {
       Step s = side.steps.get(k);
-      scores.push(whole(zen.adjusted(s.cs[s.choice]) * side.handicap));
+      scores.push(whole(ahead.adjusted(s.cs[s.choice]) * side.handicap));
       // A match is laid out by its clock, so its sides line up; a game alone by its moves, so a long think takes no room.
       f64 x = several ? s.at : (k + 1) as f64;
       times.push(x);
@@ -940,7 +948,7 @@ export async i32 reviewMain(Page page, string style, string where) {
       }
       adjustedDd.text(thousands(sc[sel].get(at)));
       Board after = s.cs[s.choice];
-      scoreDd.text(thousands(zenRace ? sc[sel].get(at) : after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
+      scoreDd.text(thousands(raced ? sc[sel].get(at) : after.score) + (side.handicap != 1.0 ? " " + handicapShown(side.handicap) : ""));
       linesDd.text("\{after.linesCleared}");
       f64 lostSoFar = 0.0;
       for (i32 k = 0; k <= at; k++) { if (side.steps.get(k).judged) { lostSoFar += side.steps.get(k).loss; } }
@@ -954,7 +962,7 @@ export async i32 reviewMain(Page page, string style, string where) {
         i32 made = madeBy(other, s.at);
         u8[] colours = made < other.steps.len() ? other.steps.get(made).colours : other.last;
         i32 score = made == 0 ? 0 : other.steps.get(made - 1).cs[other.steps.get(made - 1).choice].score;
-        if (zenRace && made > 0) { score = sc[i].get(made - 1); }
+        if (raced && made > 0) { score = sc[i].get(made - 1); }
         if (other.steps.len() == 0) { score = other.score; }
         otherCanvases[i].pixels(10 * THUMB, ROWS * THUMB, render(colours, THUMB, 0, i32[](), i32[](), i32[](), false, false));
         otherScores[i].text(thousands(score));
