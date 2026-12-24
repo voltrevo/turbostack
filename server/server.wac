@@ -1109,7 +1109,8 @@ async void merge(Sys sys, Config c, string from, string to, i64 now) {
 // What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"watch":0|1}`,
 // `{"t":"move","n":…,"choice":…,"piece":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
 // `{"t":"leave"}` from one with a seat. The room's host — its first seat whose player is connected — also sends
-// `{"t":"start"}`, `{"t":"luck","seat":…,"level":…}` (`src/luck.wac`), `{"t":"filter","percent":…}`, and
+// `{"t":"start"}`, `{"t":"luck","seat":…,"level":…}` (`src/luck.wac`), `{"t":"filter","percent":…}`,
+// `{"t":"suggest","do":"apply"|"never"}` for the luck the room suggests, and
 // `{"t":"again"}` once a match is done, which sets the room gathering for its next: a new match with a new record, the
 // same seats, and whoever joins or leaves meanwhile. What it hears: `room` (everything, on arriving), `you` (its seat),
 // `roster`, `count`, `go`, `piece` and `times` (its own, `deal` in `server/match.wac`), `placed`, `lead`, `won`, `done`, and `no` with a reason.
@@ -1358,7 +1359,7 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     tellAll(room, m.snapshot(now));
     return;
   }
-  // The rest is the first seat's to say: everyone's luck, the filter, and the next match.
+  // The rest is the first seat's to say: everyone's luck, the filter, the suggestion of luck, and the next match.
   if (t == "luck") {
     i64 seat = wholeOf(v.member("seat"));
     if (me.seat != m.host() || seat < 0 as i64 || seat >= m.seats.len() as i64) { return; }
@@ -1371,6 +1372,14 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     i64 percent = wholeOf(v.member("percent"));
     if (me.seat != m.host() || percent < 0 as i64 || percent > 100 as i64) { return; }
     if (m.filtered(percent as~ i32)) { tellAll(room, m.snapshot(now)); }
+    return;
+  }
+  if (t == "suggest") {
+    if (me.seat != m.host() || m.state != LOBBY) { return; }
+    string what = v.member("do")?.text() ?? "";
+    if (what == "never") { m.quiet = true; }
+    if (what == "apply") { m.level(); }
+    tellAll(room, m.snapshot(now));
     return;
   }
   if (t == "again") {
