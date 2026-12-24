@@ -995,7 +995,7 @@ static string STYLE = """
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 84px; }
   button.on { color: var(--accent); border-color: var(--accent); }
   @media (pointer: coarse) { .help { display: none; } .saverow .help { display: block; } }
-  /* Rally: put the current piece and scores in the same visual column as the target. */
+  /* Rally: put the scores in the same visual column as the target. */
   .boardcol { display: flex; flex-direction: column; align-items: center; width: min(100%, 360px); min-width: 0; gap: 10px; }
   .boardwrap, .rboard > canvas { border-radius: 9px; box-shadow: 0 0 0 5px #3d4546, 0 0 0 7px #fff9e9; margin: 8px 0; }
   .hud, .match, .card, .choices button, .settings { background: var(--card); border: 1px solid var(--rule);
@@ -1003,9 +1003,7 @@ static string STYLE = """
   .hud, .match { width: 100%; min-height: 68px; padding: 8px 14px; }
   .hud { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
   .hud dd { font: 700 30px/1 RallyDisplay, sans-serif; min-height: 30px; }
-  .hud canvas { width: 56px; height: 28px; border-radius: 0; }
   .vs .hud, .hud:has(.timer:not(.hidden)) > div:nth-child(2) { display: none; }
-  .hud .current { order: 1; }
   .timer .lives { display: flex; gap: 3px; min-height: 30px; align-items: center; }
   .timer .lives span { color: var(--accent); font: bold 20px/1 sans-serif; }
   .timer .lives span::before { content: "♥"; }
@@ -1712,15 +1710,13 @@ export async i32 main(Page page) {
   hud.attr("class", "hud");
   Element hudScore = stat(hud, "Score");
   Element hudLines = stat(hud, "Lines");
-  Element preview = hud.append("div");
-  preview.attr("class", "current");
-  preview.append("dt").text("Piece");
-  Element current = preview.append("dd").append("canvas");
-  i32 badgePiece = -2;
   Element boardWrap = boardCol.append("div");
   boardWrap.attr("class", "boardwrap");
   Element canvas = boardWrap.append("canvas");
   canvas.attr("class", "board");
+  // The board is a picture, so the piece on it is said in words to whoever can't see it.
+  canvas.attr("role", "img");
+  i32 pieceSaid = -2;
   Element timeFrame = boardWrap.insert("div", canvas);
   timeFrame.attr("class", "timeframe hidden");
   Element bankFrame = boardWrap.insert("div", timeFrame);
@@ -4822,13 +4818,9 @@ export async i32 main(Page page) {
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");
       i32 visiblePiece = paused || over ? -1 : piece;
-      if (visiblePiece != badgePiece) {
-        badgePiece = visiblePiece;
-        preview.attr("class", badgePiece < 0 ? "current hidden" : "current");
-        if (badgePiece >= 0) {
-          current.attr("aria-label", pieceName(badgePiece));
-          current.pixels(64, 32, badge(badgePiece));
-        }
+      if (visiblePiece != pieceSaid) {
+        pieceSaid = visiblePiece;
+        canvas.attr("aria-label", pieceSaid < 0 ? "Board" : "Board, " + pieceName(pieceSaid) + " to place");
       }
       scoreDd.text(thousands(myScore));
       linesDd.text(aiLevel >= 0 || roomOn ? "\{board.linesCleared}" : "\{board.linesCleared}/130");
