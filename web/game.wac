@@ -1100,6 +1100,13 @@ static string STYLE = """
   .roomfilter { margin: 0 0 12px; }
   .roomfilter.hidden, .roomfilter .hidden { display: none; }
   .roomfilter b { display: block; }
+  .roomfilter.evens { padding: 0 14px; }
+  .roomfilter.evens b { display: inline; }
+  .roomfilter.evens label { display: flex; align-items: center; gap: 10px; flex: 1; min-height: 48px; cursor: pointer; }
+  .roomfilter.evens label.fixed { cursor: default; }
+  .roomfilter.evens input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
+  .roomfilter.evens button { flex: none; min-height: 48px; padding: 0; background: none; border: 0; box-shadow: none; color: var(--accent); font: inherit; font-size: .85rem;
+    text-decoration: underline; text-underline-offset: 2px; }
   .roomfilter small { display: block; color: var(--muted); margin-top: 4px; }
   .assist label select, .roomfilter select { flex: none; font: inherit; font-weight: 700; background: var(--card); color: inherit;
     padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; }
@@ -2204,6 +2211,18 @@ export async i32 main(Page page) {
   roomCodeInput.attr("aria-label", "A room's code");
   Element roomWho = roomAskCard.append("div");
   roomWho.attr("class", "roomwho hidden");
+  // Whether luck evens out: the host's to set, and shown to everyone. The link is outside the label, which would press it.
+  Element roomEvens = roomAskCard.append("div");
+  roomEvens.attr("class", "roomfilter evens hidden");
+  Element roomEvensLabel = roomEvens.append("label");
+  Element roomEvensBox = roomEvensLabel.append("input");
+  roomEvensBox.attr("type", "checkbox");
+  Element roomEvensName = roomEvensLabel.append("span");
+  roomEvensName.append("b").text("Luck evens out");
+  Element roomEvensSaid = roomEvensName.append("span");
+  Element roomEvensWhy = roomEvens.append("button");
+  roomEvensWhy.attr("type", "button");
+  roomEvensWhy.text("How it works");
   // The room's filter: the host's to set, and shown to the others when there is one.
   Element roomFilter = roomAskCard.append("label");
   roomFilter.attr("class", "roomfilter hidden");
@@ -2225,6 +2244,21 @@ export async i32 main(Page page) {
   Element roomLeave = roomButtons.append("button");
   Element roomTrouble = roomAskCard.append("p");
   roomTrouble.attr("class", "note");
+  Element evensSheet = app.append("div");
+  evensSheet.attr("class", "intro sheet hidden");
+  evensSheet.attr("role", "dialog");
+  evensSheet.attr("aria-label", "Luck evens out");
+  Element evensCard = evensSheet.append("section");
+  evensCard.attr("class", "introcard assist why");
+  evensCard.append("h2").text("Luck evens out");
+  for (string line in ["After each match, the winner’s luck goes down by 1 for each other player. Everyone else’s goes up by 1.",
+                       "So with two players it’s 1 down and 1 up. With eight, the winner’s goes down by 7.",
+                       "More luck means kinder pieces, and less means crueller ones. The host can still change anyone’s between matches. Turning this off leaves everyone’s luck as it is."]) {
+    evensCard.append("p").text(line);
+  }
+  Element evensDone = evensCard.append("button");
+  evensDone.attr("class", "primary");
+  evensDone.text("Back");
 
   Element inner = boardCol.insert("div", pieceLine);
   inner.attr("class", "actions");
@@ -2653,6 +2687,17 @@ export async i32 main(Page page) {
       showView(targetView);
     });
   }
+  bool evensOpen = false;
+  // How luck evens out lies over the room, as before its match.
+  fn<void(bool)> showEvens = (bool open) => {
+    if (open == evensOpen) { return; }
+    evensOpen = open;
+    evensSheet.attr("class", open ? "intro sheet" : "intro sheet hidden");
+    roomAsk.attr("inert", open ? "" : null);
+    if (open) { evensDone.focus(); } else { roomEvensWhy.focus(); }
+  };
+  roomEvensWhy.on("click", Listen.none(), (ElementEvent e) => { showEvens(true); });
+  evensDone.on("click", Listen.none(), (ElementEvent e) => { showEvens(false); });
   bool whyOpen = false;
   // How luck works lies over Help, which keeps its place under it.
   fn<void(bool)> showWhy = (bool open) => {
@@ -2729,6 +2774,10 @@ export async i32 main(Page page) {
   app.on("keydown", Listen.none(), (ElementEvent e) => {
     touched = true;
     page.resumeAudio();
+    if (evensOpen) {
+      if (e.value == "Escape") { showEvens(false); }
+      return;
+    }
     if (aboutOpen || helpOpen || choosing) {
       if (whyOpen) {
         if (e.value == "Escape") { showWhy(false); }
@@ -3066,13 +3115,19 @@ export async i32 main(Page page) {
   string aiFinish = "";
   // Whether the room has said which seat is this page's, or that none is, since its socket opened.
   bool roomSeated = false;
-  // What the room's host has asked of it: a seat's luck, its filter, and the end card's button.
+  // What the room's host has asked of it: a seat's luck, whether luck evens out, its filter, and the end card's button.
   i32 luckSeat = -1;
   f64 seatLuck = 0.0;
   f64 luckSent = 0.0;
   Vec<fn<void(f64)>> seatSet = Vec.create();
   i32 roomFilterTo = -1;
   roomFilterPick.on("input", Listen.none(), (ElementEvent e) => { roomFilterTo = filterFrom(parseInt(e.value)); });
+  bool roomEvensOn = false;
+  bool roomEvensAsked = false;
+  roomEvensBox.on("change", Listen.none(), (ElementEvent e) => {
+    roomEvensOn = !roomEvensOn;
+    roomEvensAsked = true;
+  });
   bool endAsked = false;
   bool endHosting = false;
 
@@ -3127,6 +3182,12 @@ export async i32 main(Page page) {
       }
       luckSeat = -1;
       luckSent = page.now();
+    }
+    if (roomEvensAsked) {
+      if (roomOn && roomSock.len() > 0 && room.state == LOBBY && room.you == room.host) {
+        roomSock[0].send("{\"t\":\"evens\",\"on\":\{roomEvensOn ? 1 as i32 : 0 as i32}}");
+      }
+      roomEvensAsked = false;
     }
     if (roomFilterTo >= 0) {
       if (roomOn && roomSock.len() > 0 && room.state == LOBBY && room.you == room.host) {
@@ -4056,16 +4117,24 @@ export async i32 main(Page page) {
       bool hosting = lobby && room.you == room.host;
       string roster = "";
       for (i32 x = 0; x < room.seats.len(); x++) { roster += nameOf(room.seats.get(x)) + (room.seats.get(x).here ? "+" : "-") + (hosting ? "" : luckNumber(room.seats.get(x).luck)) + "\n"; }
-      roster += " host \{room.host} match \{room.game} filter \{room.filter}";
+      roster += " host \{room.host} match \{room.game} filter \{room.filter} evens \{room.evens}";
       string screenKey = screen + " " + roomCode + " \{room.you} " + roster + roomTroubled;
       if (screenKey != roomScreen) {
         roomScreen = screenKey;
         roomAsk.attr("class", screen.len() > 0 ? "intro" : "intro hidden");
+        if (!lobby) { showEvens(false); }
         // The keys play the game once the room's screen is out of the way.
         if (screen.len() == 0 && !introOpen) { app.focus(); }
         roomNameRow.attr("class", screen == "ask" || screen == "invited" ? "coderow" : "coderow hidden");
         roomCodeRow.attr("class", screen == "ask" ? "coderow" : "coderow hidden");
         roomWho.attr("class", lobby ? "roomwho" : "roomwho hidden");
+        roomEvens.attr("class", lobby ? "roomfilter evens" : "roomfilter evens hidden");
+        roomEvensLabel.attr("class", hosting ? "" : "fixed");
+        roomEvensBox.attr("disabled", hosting ? null : "");
+        // A box that can't be pressed is too faint to tell.
+        roomEvensSaid.text(hosting ? "" : (room.evens ? ": on" : ": off"));
+        roomEvensOn = room.evens;
+        roomEvensBox.prop("checked", room.evens ? "true" : "false");
         roomFilter.attr("class", lobby && (hosting || room.filter > 0) ? "roomfilter" : "roomfilter hidden");
         roomFilterPick.attr("class", hosting ? "" : "hidden");
         roomFilterPick.prop("value", "\{room.filter}");
