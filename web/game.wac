@@ -87,7 +87,7 @@
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site, Sound, Voice, when } from "web";
 import { Read, Result, Ticket, Vec } from "core";
 import { Authority, HostFault, Input, Launch, Output, Sys } from "std";
-import { Board, Placement, pieceName, MIN_TOP } from "../src/board.wac";
+import { PIECE_COUNT, Board, Placement, pieceName, MIN_TOP } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
 import { lookahead } from "../src/lookahead.wac";
 import { SpatialNet } from "../src/spatial.wac";
@@ -102,7 +102,7 @@ import { ENDLESS, GRADE_BOUNDS, NONE, bestIncluding, bestOf, forecast, gradeClas
 import { recordedAiScore, recordedScore, ago, numberIn, pushLines, shiftIn, textIn, luckOf, wasLucky } from "./lines.wac";
 import { reviewMain } from "./review.wac";
 import { FILTER_MOST, FILTER_STEP, filterFrom } from "../src/filter.wac";
-import { LUCK_MOST, LUCK_STEP, dealBy, luckFrom, luckKind, luckNumber, luckSaid, luckOdds, luckText } from "../src/luck.wac";
+import { LUCK_MOST, LUCK_STEP, betterOfTwo, dealBy, luckFrom, luckKind, luckNumber, luckSaid, luckOdds, luckText, oddsOf, chanceOf, pieceWorths, sharesOf } from "../src/luck.wac";
 import { reachable } from "./reach.wac";
 import { AIM_TOP, COLOURS, ENDING, ROWS, WARNED, TOP_ROW, badge, cellsOf, coloured, drawRace, ordinal, px, render, renderPreview, svgPart, thousands, whole } from "./draw.wac";
 import { COUNTING, DONE, HOLD_MS, LEAD_MS, LOBBY, PLAYING, Rival, RoomView, UNHEARD, nameOf } from "./room.wac";
@@ -607,6 +607,77 @@ fn<void(f64)> luckSetter(Element row, string name, f64 level, fn<void(f64)> say,
   return (f64 to) => { if (to != was) { settle(to); } };
 }
 
+/** How the piece in play was dealt: its luck, what each piece could make of the board, and the odds it came by. */
+struct Draw {
+  i32 piece;
+  f64 level;
+  bool easy;
+  f64[] worths;
+  i32[] odds;
+}
+
+/**
+ * A dev option: the odds the piece in play was dealt by, and beside them what they would be at another level, which
+ * changes nothing in the game and goes back to the piece's own with each piece. Returns what to call with each draw.
+ */
+fn<void(Draw)> luckCard(Element card) {
+  Element said = card.append("p");
+  Element table = card.append("div");
+  table.attr("class", "odds");
+  Element head = table.append("div");
+  head.append("span");
+  head.append("span");
+  Element usedHead = head.append("span");
+  Element otherHead = head.append("span");
+  head.append("span").text("Worth");
+  Vec<Element> rows = Vec.create();
+  Vec<Element> bars = Vec.create();
+  Vec<Element> cells = Vec.create();
+  for (i32 p = 0; p < PIECE_COUNT; p++) {
+    Element row = table.append("div");
+    rows.push(row);
+    Element shape = row.append("canvas");
+    shape.pixels(64, 32, badge(p));
+    shape.attr("aria-label", pieceName(p));
+    Element pair = row.append("span");
+    pair.attr("class", "bars");
+    bars.push(pair.append("i"));
+    bars.push(pair.append("i"));
+    for (i32 k = 0; k < 3; k++) { cells.push(row.append("span")); }
+  }
+  Vec<f64> worths = Vec.create();
+  // The bars are of the whole deal at every level, so they can be compared as the slider moves.
+  fn<void(i32, i32[])> fill = (i32 at, i32[] odds) => {
+    i32 total = 0;
+    for (i32 o in odds) { total += o; }
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      bars.get(2 * p + at).attr("style", "width: \{100.0 * (odds[p] as f64) / (total as f64)}%");
+      cells.get(3 * p + at).text(chanceOf(odds, p));
+    }
+  };
+  fn<void(f64)> other = (f64 level) => {
+    otherHead.text("At " + luckText(level));
+    if (worths.len() > 0) { fill(1, oddsOf(sharesOf(worths.toArray(), level))); }
+  };
+  Element what = card.append("div");
+  what.attr("class", "whatif");
+  what.append("span").text("What if");
+  fn<void(f64)> settle = luckSetter(what, "the what-if", 0.0, other, (f64 level) => { });
+  return (Draw d) => {
+    said.text(d.easy ? "This piece: easier pieces, the better of two even draws" : "This piece: luck " + luckText(d.level) + " · " + luckKind(d.level));
+    usedHead.text("Dealt");
+    worths.clear();
+    for (i32 p = 0; p < PIECE_COUNT; p++) {
+      worths.push(d.worths[p]);
+      cells.get(3 * p + 2).text(thousands(whole(d.worths[p])));
+      rows.get(p).attr("class", p == d.piece ? "came" : "");
+    }
+    fill(0, d.odds);
+    settle(d.level);
+    other(d.level);
+  };
+}
+
 void reviewButton(Element parent, string game, string label, fn<void(string)> review) {
   Element button = parent.append("button");
   button.attr("class", "linklike");
@@ -1036,6 +1107,29 @@ static string STYLE = """
     padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; }
   .assist b, .assist small { display: block; }
   .assist .luck { display: block; }
+  .luckcard { font-size: 12px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .shell .boardcol .luckcard { width: 100%; padding: 7px 12px; }
+  .luckcard.hidden { display: none; }
+  .luckcard p { margin: 0 0 4px; font-weight: 600; }
+  .luckcard .odds > div { display: grid; grid-template-columns: 26px minmax(0, 1fr) 46px 52px 44px; align-items: center; gap: 0 6px; height: 17px; padding: 0 4px;
+    margin: 0 -4px; border-radius: 5px; }
+  .luckcard .odds > div > span { text-align: right; white-space: nowrap; }
+  .luckcard .odds > div:first-child { color: var(--muted); }
+  .luckcard .odds .came { font-weight: 700; background: var(--bg); box-shadow: inset 0 0 0 1px var(--rule); }
+  .luckcard canvas { width: 26px; height: 13px; border-radius: 0; }
+  .luckcard .bars { display: grid; gap: 2px; }
+  .luckcard .bars i { display: block; height: 5px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--text); }
+  .luckcard .bars i + i, .luckcard .odds > div:first-child > :nth-child(4)::before { background: var(--accent); }
+  .luckcard .odds > div:first-child > :nth-child(3)::before, .luckcard .odds > div:first-child > :nth-child(4)::before { content: ""; display: inline-block;
+    width: 6px; height: 6px; margin-right: 3px; border-radius: 2px; }
+  .luckcard .odds > div:first-child > :nth-child(3)::before { background: var(--text); }
+  .luckcard .whatif, .luckcard .seatluck { display: flex; align-items: center; gap: 8px; }
+  .luckcard .whatif { margin-top: 5px; }
+  .luckcard .seatluck { flex: 1; min-width: 0; }
+  .luckcard .whatif > span:first-child { flex: none; }
+  .luckcard .seatluck span { min-width: 2.6em; text-align: right; font-weight: 600; }
+  .luckcard .seatluck input { flex: 1; min-width: 0; height: 30px; margin: 0; accent-color: var(--accent); }
+  .luckcard .seatluck button { min-height: 30px; width: 36px; padding: 0; border-radius: 8px; font-weight: 700; }
   .assist .luck b { display: flex; justify-content: space-between; }
   .assist .luck div { display: flex; align-items: center; gap: 8px; margin: 6px 0 -8px; }
   .assist .luck input { -webkit-appearance: none; appearance: none; display: block; flex: 1; min-width: 0; height: 44px; margin: 0;
@@ -1129,6 +1223,7 @@ static string STYLE = """
   .analysis .boardcol, .playing .view-title { display: none; }
   @media (max-width: 759px) {
     .playing .panel, .boardcol .help { display: none; }
+    .shell .boardcol .luckcard { order: 2; }
     .playing .layout { align-content: center; align-content: safe center; }
     .shell .boardcol { min-height: 0; }
     .shell .boardwrap.ended { margin: 18px 0; }
@@ -1152,6 +1247,7 @@ static string STYLE = """
     .playing .actions, .playing .piece, .playing .quick, .playing .hud, .playing .match { grid-column: 2; }
     .playing .actions { justify-self: center; }
     .playing .actions .placecue { display: none; }
+    .playing .boardcol .luckcard:not(.hidden) { display: block; grid-column: 2; order: 5; }
     .playing .boardwrap.ended canvas.board { height: 388px; }
     .playing .boardwrap.ended ~ .quick { display: none; }
   }
@@ -1159,6 +1255,7 @@ static string STYLE = """
     .shell .tabs { align-self: center; width: 24rem; }
     /* Room for the status and shortcut lines under the board, so Rotate and Help clear the tabs. */
     .shell canvas.board { height: clamp(240px, min(100dvh - 366px - var(--bottom) - env(safe-area-inset-top), 160vw - 76px), 552px); }
+    .boardcol .luckcard { display: none; }
     .playing .layout { grid-template-columns: 360px minmax(0, 24rem); gap: 20px; overflow: hidden; grid-template-rows: minmax(0,1fr); }
     .playing .panel, .playing .boardcol { max-height: 100%; overflow: auto; padding: 0 8px 10px; }
     .playing .boardcol > * { flex-shrink: 0; }
@@ -1593,6 +1690,10 @@ export async i32 main(Page page) {
   Element regionsBox = regionsLabel.append("input");
   regionsBox.attr("type", "checkbox");
   regionsLabel.appendText(" Show aim regions");
+  Element oddsLabel = devBox.append("label");
+  Element oddsBox = oddsLabel.append("input");
+  oddsBox.attr("type", "checkbox");
+  oddsLabel.appendText(" Show luck odds (not in matches)");
   Element install = preferences.append("section");
   install.attr("class", "card install-card");
   install.append("h2").text("Install TurboStack");
@@ -1718,8 +1819,16 @@ export async i32 main(Page page) {
   help.attr("class", "help");
   help.text("Shift or scroll to rotate · Click to place · H for help · M for music");
 
+  // The odds of a piece, a dev option: under the board on a phone, and beside it where there is room.
+  Element oddsUnder = boardCol.append("section");
+  oddsUnder.attr("class", "card luckcard hidden");
   Element panel = layout.append("div");
   panel.attr("class", "panel");
+  Element oddsBeside = panel.append("section");
+  oddsBeside.attr("class", "card luckcard hidden");
+  fn<void(Draw)>[] showDraw = [luckCard(oddsUnder), luckCard(oddsBeside)];
+  bool oddsShown = false;
+  string drawShown = "";
   Element viewTitle = panel.append("h1");
   viewTitle.attr("class", "view-title");
   viewTitle.text("Analysis");
@@ -2255,6 +2364,7 @@ export async i32 main(Page page) {
   f64 lastSettingsTap = 0.0;
   bool spreadOn = true;
   bool regionsOn = false;
+  bool oddsOn = false;
   string dragMode = "Acceleration";
   bool devChanged = false;
   // The placement stopped for a first confirmation, and when.
@@ -2596,6 +2706,7 @@ export async i32 main(Page page) {
   dragPick.on("input", Listen.none(), (ElementEvent e) => { dragMode = e.value; devChanged = true; });
   spreadBox.on("change", Listen.none(), (ElementEvent e) => { spreadOn = !spreadOn; devChanged = true; });
   regionsBox.on("change", Listen.none(), (ElementEvent e) => { regionsOn = !regionsOn; devChanged = true; });
+  oddsBox.on("change", Listen.none(), (ElementEvent e) => { oddsOn = !oddsOn; devChanged = true; });
   pauseButton.on("click", Listen.none(), (ElementEvent e) => { pauseAsked = true; });
   // Asked here, in the tap's own handler, since a browser opens its share sheet only just after one. Only a copied
   // link needs saying: the share sheet says the rest itself. "./" is the front page, resolved against this one, without
@@ -2758,12 +2869,14 @@ export async i32 main(Page page) {
     if (devVisible) { devBox.attr("class", "card dev"); }
     spreadOn = devPrefs.indexOf("nospread") < 0;
     regionsOn = devPrefs.indexOf("regions") >= 0;
+    oddsOn = devPrefs.indexOf("odds") >= 0;
     if (devPrefs.indexOf("Linear") >= 0) { dragMode = "Linear"; }
     if (devPrefs.indexOf("Distance curve") >= 0) { dragMode = "Distance curve"; }
   }
   dragPick.prop("value", dragMode);
   spreadBox.prop("checked", spreadOn ? "true" : "false");
   regionsBox.prop("checked", regionsOn ? "true" : "false");
+  oddsBox.prop("checked", oddsOn ? "true" : "false");
   Result<Origin, string> origin = await Origin.of(page.sys);
   // TurboStack's server identifies itself by answering /api/me with a sharing flag.
   bool onServer = false;
@@ -2933,7 +3046,7 @@ export async i32 main(Page page) {
       dirty = true;
       if (canSave) {
         string prefs = "v2 " + dragMode + (devVisible ? " visible" : "") +
-                       (spreadOn ? " spread" : " nospread") + (regionsOn ? " regions" : "");
+                       (spreadOn ? " spread" : " nospread") + (regionsOn ? " regions" : "") + (oddsOn ? " odds" : "");
         await page.sys.writeFile("turbostack-dev.txt", prefs.toBytes());
       }
     }
@@ -4690,6 +4803,22 @@ export async i32 main(Page page) {
       pieceLine.text(ending ? "Red zone · This move ends the game" : verdict);
       helpButton.attr("class", aiLevel >= 0 || roomOn ? "hidden" : (assisted || easyOn || filter > 0 || luck != 0.0 ? "on" : ""));
       rotateButton.attr("aria-pressed", lockedGrid == 0 ? "false" : "true");
+      // The board is still the one the piece in play was dealt on, so its odds are worked out again rather than kept.
+      bool oddsNow = oddsOn && !roomOn && aiLevel < 0 && !introOpen;
+      if (oddsNow != oddsShown) {
+        oddsShown = oddsNow;
+        oddsUnder.attr("class", oddsNow ? "card luckcard" : "card luckcard hidden");
+        oddsBeside.attr("class", oddsNow ? "card luckcard" : "card luckcard hidden");
+      }
+      string drawKey = "\{started}/\{gameSeed}/\{moves.len()}/\{piece}/\{pieceEasy}/" + luckNumber(pieceLuck);
+      if (oddsNow && piece >= 0 && drawKey != drawShown) {
+        drawShown = drawKey;
+        f64[] worths = pieceWorths(board, (Board[] after) => room.zen.forecasts(after));
+        f32[] values = f32[].filled(PIECE_COUNT, 0.0);
+        for (i32 p = 0; pieceEasy && p < PIECE_COUNT; p++) { values[p] = pieceValue(net, board, p); }
+        Draw d = Draw(piece, pieceLuck, pieceEasy, worths, pieceEasy ? betterOfTwo(values) : oddsOf(sharesOf(worths, pieceLuck)));
+        for (fn<void(Draw)> show in showDraw) { show(d); }
+      }
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");
       i32 visiblePiece = paused || over ? -1 : piece;

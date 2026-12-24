@@ -106,10 +106,11 @@ export f64 pullOf(f64 level) {
   return PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
 }
 
-/** Each piece's share of the deal on `b` at `level`, going by `future`: together they are 1. */
-export f64[] luckShares(Board b, f64 level, fn<f64[](Board[])> future) {
+/** Each piece's share of the deal at `level` when `worths` is what each could make of the board: together they are 1. */
+export f64[] sharesOf(f64[] worths, f64 level) {
   f64 pull = pullOf(level);
-  f64[] shares = pieceWorths(b, future);
+  f64[] shares = f64[].filled(PIECE_COUNT, 0.0);
+  for (i32 p = 0; p < PIECE_COUNT; p++) { shares[p] = worths[p]; }
   // From the likeliest piece, whose power is then 0, so none is too large to raise e to, however far the level.
   f64 top = pull * shares[0];
   for (f64 w in shares) { if (pull * w > top) { top = pull * w; } }
@@ -121,6 +122,9 @@ export f64[] luckShares(Board b, f64 level, fn<f64[](Board[])> future) {
   for (i32 p = 0; p < PIECE_COUNT; p++) { shares[p] /= sum; }
   return shares;
 }
+
+/** Each piece's share of the deal on `b` at `level`, going by `future`. */
+export f64[] luckShares(Board b, f64 level, fn<f64[](Board[])> future) { return sharesOf(pieceWorths(b, future), level); }
 
 /** The same as whole odds, for `dealBy`. */
 export i32[] luckOdds(Board b, f64 level, fn<f64[](Board[])> future) { return oddsOf(luckShares(b, level, future)); }
@@ -135,6 +139,28 @@ export i32 dealBy(Pieces pieces, i32[] odds) {
     left -= odds[p];
   }
   return PIECE_COUNT - 1;
+}
+
+/**
+ * The odds, out of 49, when two pieces are dealt evenly and the better by `values` kept, the first of them when neither
+ * is: how "Easier pieces" deals.
+ */
+export i32[] betterOfTwo(f32[] values) {
+  i32[] odds = i32[].filled(values.len(), 0);
+  for (i32 a = 0; a < values.len(); a++) {
+    for (i32 b = 0; b < values.len(); b++) { odds[values[b] > values[a] ? b : a]++; }
+  }
+  return odds;
+}
+
+/** One of `odds` as a whole percent, with nothing that can happen called 0 or certain. */
+export string chanceOf(i32[] odds, i32 piece) {
+  i32 total = 0;
+  for (i32 o in odds) { total += o; }
+  f64 share = 100.0 * (odds[piece] as f64) / (total as f64);
+  if (odds[piece] == 0) { return "0%"; }
+  if (share < 1.0) { return "<1%"; }
+  return share > 99.0 && odds[piece] < total ? ">99%" : "\{share.round() as~ i32}%";
 }
 
 /** The odds of an even deal, for `firstOf`. */
