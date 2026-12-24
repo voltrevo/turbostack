@@ -9,7 +9,7 @@ import { LUCK_STEP } from "./luck.wac";
 /** How many levels of luck multiply a pace by e. */
 static f64 LEVELS = 8.0;
 /** The most luck suggested, either way. */
-export static f64 EVEN_MOST = 2.0;
+export static f64 EVEN_MOST = 3.5;
 
 /** What `pace`, made with luck of `level`, would have been without it. At or below 0 nothing can be said, and it stays. */
 export f64 plainPace(f64 pace, f64 level) { return pace > 0.0 ? pace * math.exp(0.0 - level / LEVELS) : pace; }
