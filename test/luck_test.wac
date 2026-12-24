@@ -2,7 +2,7 @@ import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
 import { LUCK_MOST, LUCK_STEP, ODDS, betterOfTwo, chanceOf, dealBy, evenOdds, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckText, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
-import { Ahead } from "../src/ahead.wac";
+import { Ahead, aheadAlone } from "../src/ahead.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
 export string test_even_deal() {
@@ -84,7 +84,7 @@ export string test_shown_odds() {
 
 export string test_board_odds() {
   Check t = Check.create();
-  Ahead z = Ahead.create();
+  Ahead z = aheadAlone();
   fn<f64[](Board[])> future = (Board[] after) => z.all(after);
   // Six rows with a well on the right: only the I clears four of them.
   Board well = Board.empty(130);

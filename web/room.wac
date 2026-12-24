@@ -38,7 +38,8 @@ export struct Rival {
   i32 count;
   /** Move on which the current race score was reached, for ties. */
   i32 scoredOn;
-  Ahead ahead;
+  /** What works out their scores, or `null` on a page that shows the server's. */
+  Ahead? ahead;
   Vec<f64> scores;
   Vec<f64> times;
   /** Whether what is drawn of them is out of date. */
@@ -54,7 +55,7 @@ export struct Rival {
   i32 aimFor;
   Placement[] aimPs;
 
-  Rival named(Ahead ahead, string name, bool here) {
+  Rival named(Ahead? ahead, string name, bool here) {
     return Rival(name, here, 0, false, Board.empty(130), u8[].filled(200, 0 as u8), 0, 0, ahead, Vec.create(), Vec.create(), true, 0.0, 0, i32[](), 0, Placement[]());
   }
 
@@ -76,7 +77,10 @@ export struct Rival {
   string lucky(this) { return this.luck == 0.0 ? "" : " · luck " + luckText(this.luck); }
 
   /** Their move `n`: `piece` put at (`grid`, `row`, `col`) at `ms` on the match's clock. A move already here is passed over. */
-  void played(this, i32 n, i32 piece, i32 grid, i32 row, i32 col, f64 ms) {
+  void played(this, i32 n, i32 piece, i32 grid, i32 row, i32 col, f64 ms) { this.heard(n, piece, grid, row, col, ms, 0.0); }
+
+  /** The same move as the server tells it, with the score it `said` that made: the one kept where none is worked out here. */
+  void heard(this, i32 n, i32 piece, i32 grid, i32 row, i32 col, f64 ms, f64 said) {
     if (n != this.count + 1 || piece < 0 || piece > 6) { return; }
     Placement p = Placement(grid, row, col);
     f64 before = this.counted();
@@ -85,7 +89,8 @@ export struct Rival {
     this.board.linesMax = this.board.linesCleared + 130;
     this.count++;
     this.aimCells = i32[]();
-    this.scores.push(this.ahead.adjusted(this.board));
+    Ahead? ahead = this.ahead;
+    this.scores.push(ahead is null ? said : ahead!.adjusted(this.board));
     if (this.counted() != before) { this.scoredOn = n; }
     this.times.push(ms);
     this.stale = true;
@@ -149,12 +154,19 @@ export struct RoomView {
   /** The percentage of bad moves filtered out for everyone here (`web/reach.wac`), 0 for none. */
   i32 filter;
 
-  Ahead ahead;
-
-  RoomView create() { return RoomView.by(Ahead.create()); }
+  /** What works out scores, and this browser's pieces under luck; `null` on a page that only watches. */
+  Ahead? ahead;
 
   /** A room yet to be heard from, scored by `ahead`. */
-  RoomView by(Ahead ahead) {
+  RoomView by(Ahead ahead) { return RoomView.scoredBy(ahead); }
+
+  /**
+   * The same for a page that only watches: its scores are the server's, so it carries no network, which would be most of
+   * what it weighs.
+   */
+  RoomView watching() { return RoomView.scoredBy(null); }
+
+  RoomView scoredBy(Ahead? ahead) {
     return RoomView(UNHEARD, Vec.create(), -1, "", "", 0.0, 0.0, 0.0, -1, 0.0, Vec.create(), i64[](), 0, true, Vec.create(), 0, 0, 0, ahead);
   }
 
@@ -227,8 +239,9 @@ export struct RoomView {
     if (this.state != PLAYING || this.you < 0 || this.you >= this.seats.len() || n < 1) { return -1; }
     if (n <= this.pieces.len() && this.pieces.get(n - 1) >= 0) { return this.pieces.get(n - 1); }
     Rival mine = this.seats.get(this.you);
-    if (n != this.timesFor || mine.count != n - 1) { return -1; }
-    this.told(n, racePiece(this.times, mine.board, mine.luck, (Board[] after) => this.ahead.all(after)));
+    if (n != this.timesFor || mine.count != n - 1 || this.ahead is null) { return -1; }
+    Ahead ahead = this.ahead!;
+    this.told(n, racePiece(this.times, mine.board, mine.luck, (Board[] after) => ahead.all(after)));
     return this.pieces.get(n - 1);
   }
 
@@ -261,9 +274,11 @@ export struct RoomView {
         JsonValue s = seats!.get(i);
         Rival r = Rival.named(this.ahead, s.member("name")?.text() ?? "", s.member("here")?.boolean() ?? false);
         auto moves = s.member("moves")?.array();
+        auto scores = s.member("scores")?.array();
         for (i32 m = 0; moves is not null && m + 4 < moves!.len(); m += 5) {
-          r.played(m / 5 + 1, intOf(moves!.get(m), -1), intOf(moves!.get(m + 1), 0), intOf(moves!.get(m + 2), 0), intOf(moves!.get(m + 3), 0),
-                   moves!.get(m + 4).number() ?? 0.0);
+          f64 said = scores is not null && m / 5 < scores!.len() ? scores!.get(m / 5).number() ?? 0.0 : 0.0;
+          r.heard(m / 5 + 1, intOf(moves!.get(m), -1), intOf(moves!.get(m + 1), 0), intOf(moves!.get(m + 2), 0), intOf(moves!.get(m + 3), 0),
+                  moves!.get(m + 4).number() ?? 0.0, said);
         }
         r.place = intOf(s.member("place"), 0);
         r.over = s.member("over")?.boolean() ?? false;
@@ -333,7 +348,8 @@ export struct RoomView {
       // Our own placement may have been drawn optimistically. Use the referee's
       // clock for both the graph and the tiebreak, even after a second local move.
       if (n > 0 && n <= r.count) { r.times.set(n - 1, ms); }
-      r.played(n, intOf(v.member("piece"), -1), intOf(v.member("grid"), 0), intOf(v.member("row"), 0), intOf(v.member("col"), 0), ms);
+      r.heard(n, intOf(v.member("piece"), -1), intOf(v.member("grid"), 0), intOf(v.member("row"), 0), intOf(v.member("col"), 0), ms,
+              v.member("score")?.number() ?? 0.0);
       if (v.member("over")?.boolean() ?? false) {
         r.over = true;
         r.stale = true;

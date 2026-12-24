@@ -1,7 +1,7 @@
 // The points to come that a match is scored by.
 import { Check } from "./check.wac";
 import { Board } from "../src/board.wac";
-import { Ahead, pointsFrom } from "../src/ahead.wac";
+import { Ahead, pointsFrom, aheadAlone } from "../src/ahead.wac";
 import { parseInt, splitOn } from "../src/text.wac";
 import { Rival } from "../web/room.wac";
 
@@ -50,7 +50,7 @@ static f64[] POINTS = [
 
 export string test_points_to_come() {
   Check t = Check.create();
-  Ahead a = Ahead.create();
+  Ahead a = aheadAlone();
   i32 seen = 0;
   f64 worst = 0.0;
   for (string line in splitOn(BOARDS, 10 as u8)) {
@@ -79,7 +79,7 @@ export string test_points_to_come() {
 
 export string test_nothing_to_come() {
   Check t = Check.create();
-  Ahead a = Ahead.create();
+  Ahead a = aheadAlone();
   Board b = Board.empty(130);
   t.ok(a.adjusted(b) == 0.0, "an empty board is level");
   t.ok((a.empty - 7740.540).abs() < 1.5, "worth of an empty board: \{a.empty}");
@@ -95,7 +95,7 @@ export string test_nothing_to_come() {
 
 export string test_score_after_every_move() {
   Check t = Check.create();
-  Ahead a = Ahead.create();
+  Ahead a = aheadAlone();
   Rival r = Rival.named(a, "Player", true);
   r.played(1, 0, 0x00f0, 17, 0, 1000.0);
   r.played(1, 0, 0x00f0, 17, 0, 1000.0);

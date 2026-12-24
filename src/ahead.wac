@@ -24,8 +24,6 @@ export struct Ahead {
   /** The points to come on an empty board. */
   f64 empty;
 
-  Ahead create() { return Ahead.by(judgeNet()); }
-
   /** By `net`, which is `judgeNet()`: a page has one already, and it is slow to make. */
   Ahead by(SpatialNet net) { return Ahead(net, pointsFrom(net.aheadOf(Board.empty(130)))); }
 
@@ -42,6 +40,12 @@ export struct Ahead {
   /** `b`'s score in a match, added up in the order the server does (`Seat.adjusted`). */
   f64 adjusted(this, Board b) { return (b.score as f64) + (this.toCome(b) - this.empty); }
 }
+
+/**
+ * One with a network of its own. Not `Ahead`'s own constructor, as whatever holds an `Ahead` would then carry the
+ * network's weights: the page a room is watched on has none (`RoomView.watching`).
+ */
+export Ahead aheadAlone() { return Ahead.by(judgeNet()); }
 
 /** Only comparisons use the floor. Keep the signed value for display and analysis. */
 export f64 racePoints(f64 adjusted) {

@@ -218,7 +218,7 @@ void plotScores(Element svg, f64 width, bool roomOn, RoomView room, f64 roomMs, 
   f64 end = 0.0;
   for (i32 i = 0; i < moves.len(); i++) {
     Move m = moves.get(i);
-    scores.push(whole(room.ahead.adjusted(m.cs[m.choice])));
+    scores.push(whole(room.ahead!.adjusted(m.cs[m.choice])));
     times.push(m.at);
     end = m.at;
   }
@@ -3493,7 +3493,7 @@ export async i32 main(Page page) {
       } else {
         pieceLuck = nextSettled && aiLevel < 0 ? nextLuck : luckNow();
         nextSettled = false;
-        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => room.ahead.all(after))) : pieces.next();
+        piece = pieceLuck != 0.0 ? dealBy(pieces, luckOdds(board, pieceLuck, (Board[] after) => ahead.all(after))) : pieces.next();
         // Easier pieces: two dealt, and the one the model likes better for this board kept.
         pieceEasy = easyOn && aiLevel < 0 && pieceLuck == 0.0;
         if (pieceEasy) {
@@ -3710,7 +3710,7 @@ export async i32 main(Page page) {
         aiLog += (aiLog.len() > 0 ? "," : "") + "\{aiAnswer},\{whole(matchMs)}";
         aiColours = coloured(aiColours, aiAps[aiAnswer], aiPiece);
         aiBoard = aiBoard.after(aiAps[aiAnswer]);
-        aiRace.placed(room.ahead, aiBoard, matchMs);
+        aiRace.placed(ahead, aiBoard, matchMs);
         aiScores.push(aiRace.shown());
         aiTimes.push(matchMs);
         aiCount++;
@@ -4750,7 +4750,7 @@ export async i32 main(Page page) {
           if (cleared > 0) { clearSounds[(cleared > 4 ? 4 : cleared) - 1].play(1.0); }
         }
         board = cs[k];
-        if (aiLevel >= 0) { humanRace.placed(room.ahead, board, matchMs); }
+        if (aiLevel >= 0) { humanRace.placed(ahead, board, matchMs); }
         if (board.finished) { over = true; }
         piece = -1;
         reviewing = -1;
@@ -4822,7 +4822,7 @@ export async i32 main(Page page) {
       string drawKey = "\{started}/\{gameSeed}/\{moves.len()}/\{piece}/\{pieceEasy}/" + luckNumber(pieceLuck);
       if (oddsNow && piece >= 0 && drawKey != drawShown) {
         drawShown = drawKey;
-        f64[] worths = pieceWorths(board, (Board[] after) => room.ahead.all(after));
+        f64[] worths = pieceWorths(board, (Board[] after) => ahead.all(after));
         f32[] values = f32[].filled(PIECE_COUNT, 0.0);
         for (i32 p = 0; pieceEasy && p < PIECE_COUNT; p++) { values[p] = pieceValue(net, board, p); }
         Draw d = Draw(piece, pieceLuck, pieceEasy, worths, pieceEasy ? betterOfTwo(values) : oddsOf(sharesOf(worths, pieceLuck)));

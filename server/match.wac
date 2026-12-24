@@ -31,7 +31,7 @@
 // from `out`, a line of JSON for each thing everyone in the room should hear. So the whole of it is tested as it is
 // (`test/match_test.wac`).
 
-import { Ahead, raceLead, racePoints } from "../src/ahead.wac";
+import { Ahead, raceLead, racePoints, aheadAlone } from "../src/ahead.wac";
 import { Vec } from "core";
 import { Board, Placement } from "../src/board.wac";
 import { filterFrom } from "../src/filter.wac";
@@ -103,6 +103,9 @@ export struct Seat {
   f64 adjusted(this) { return (this.board.score as f64) + this.credit; }
   f64 counted(this) { return racePoints(this.adjusted()); }
   i32 shown(this) { return this.adjusted().round() as~ i32; }
+
+  /** `shown` after each move, for a page that watches and works out none of its own. */
+  Vec<i32> scores;
 }
 
 export struct Match {
@@ -140,7 +143,7 @@ export struct Match {
                        this.games, this.filter, this.ahead);
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
-      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0));
+      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0, Vec.create()));
     }
     return next;
   }
@@ -187,7 +190,7 @@ export struct Match {
   /** A new seat, while the room is still gathering and has one free: its number, or -1. */
   i32 join(this, string name, string account, string token) {
     if (this.state != LOBBY || this.seats.len() >= MAX_SEATS) { return -1; }
-    this.seats.push(Seat(name, account, token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), 0, 0.0, -1, 0.0));
+    this.seats.push(Seat(name, account, token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), 0, 0.0, -1, 0.0, Vec.create()));
     return this.seats.len() - 1;
   }
 
@@ -202,7 +205,7 @@ export struct Match {
   /** Start pressed: the count in begins, if there are two to play. */
   bool start(this, i64 now) {
     if (this.state != LOBBY || this.seats.len() < 2) { return false; }
-    if (this.ahead is null) { this.ahead = Ahead.create(); }
+    if (this.ahead is null) { this.ahead = aheadAlone(); }
     this.state = COUNTING;
     this.startAt = now + COUNT_MS;
     this.out.push("{\"t\":\"count\",\"in\":\{COUNT_MS}}");
@@ -276,6 +279,7 @@ export struct Match {
     Ahead ahead = this.ahead!;
     s.credit = (s.over ? 0.0 : ahead.toCome(s.board)) - ahead.empty;
     if (s.counted() != before) { s.scoredAt = at; }
+    s.scores.push(s.shown());
     this.out.push("{\"t\":\"placed\",\"seat\":\{seat},\"n\":\{n},\"piece\":\{piece},\"grid\":\{p.grid},\"row\":\{p.row},\"col\":\{p.col}"
                   + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"over\":\{s.over},\"ms\":\{at}}");
     this.judge(now);
@@ -418,20 +422,22 @@ export struct Match {
    * The whole room as one line, for someone arriving or coming back: its state, the match's clock, who holds a lead,
    * how many matches the room has finished, its filter, and every seat with its luck and its moves so far, each as piece,
    * grid, row,
-   * column and time, from which its board is replayed.
+   * column and time, from which its board is replayed, and the score after each.
    */
   string snapshot(this, i64 now) {
     string seats = "";
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
       string moves = "";
+      string scores = "";
       for (i32 m = 0; m < s.count(); m++) {
         i32 at = m * LOG_WIDTH;
+        scores += (m > 0 ? "," : "") + "\{s.scores.get(m)}";
         moves += (m > 0 ? "," : "") + "\{s.log.get(at)},\{s.log.get(at + 2)},\{s.log.get(at + 3)},\{s.log.get(at + 4)},\{s.log.get(at + 5)}";
       }
       seats += (i > 0 ? "," : "") + "{\"name\":" + quoted(s.name) + ",\"here\":\{s.connected > 0},\"place\":\{s.place},\"placedAt\":\{s.placedAt},\"over\":\{s.over}"
              + ",\"luck\":\{luckNumber(s.luck)}"
-             + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"moves\":[" + moves + "]}";
+             + ",\"score\":\{s.shown()},\"rawScore\":\{s.board.score},\"lines\":\{s.board.linesCleared},\"moves\":[" + moves + "],\"scores\":[" + scores + "]}";
     }
     i64 until = this.state == COUNTING && this.startAt > now ? this.startAt - now : 0 as i64;
     return "{\"t\":\"room\",\"state\":\{this.state},\"in\":\{until},\"ms\":\{this.state >= PLAYING ? this.ms(this.state == DONE ? this.endAt : now) : 0 as i64}"

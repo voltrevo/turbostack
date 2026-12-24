@@ -3,7 +3,7 @@ import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { luckShares, pieceWorths } from "../src/luck.wac";
 import { parseInt, parseNumber, splitOn } from "../src/text.wac";
-import { Ahead } from "../src/ahead.wac";
+import { Ahead, aheadAlone } from "../src/ahead.wac";
 
 // A board a line: its rows from the top, the lines cleared, the level, and for each piece its landings, its worth and
 // its share of the deal. Some are at the end of a game, some have pieces that top out wherever they land.
@@ -72,7 +72,7 @@ bool near(f64 a, f64 b, f64 by) { return a - b < by && b - a < by; }
 // each, which moves a worth by under a point.
 export string test_luck_fitted() {
   Check t = Check.create();
-  Ahead z = Ahead.create();
+  Ahead z = aheadAlone();
   i32 seen = 0;
   for (string line in splitOn(BOARDS, 10 as u8)) {
     string[] part = splitOn(line, 59 as u8);

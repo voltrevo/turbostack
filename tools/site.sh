@@ -43,7 +43,7 @@ sed -e "/Content-Security-Policy/s|script-src |manifest-src 'self'; script-src '
     -e "/Content-Security-Policy/s|img-src data:|img-src 'self' data:|" \
     -e 's/interactive-widget=resizes-content/interactive-widget=resizes-content, viewport-fit=cover/' \
     -e '/<title>/r dist/site-game/head.html' dist/site-game/index.html > "$out/index.html"
-# A room's match for a television: it embeds the network for its graph and is granted nothing.
+# A room's match for a television: its scores are the server's, so it embeds no network, and it is granted nothing.
 wac run --allow-read --allow-write --allow-run tools/build.wac web/watch.wac dist/site-watch --title "turbostack · watching a room"
 cp dist/site-watch/index.html "$out/watch.html"
 wac run --allow-write web/about.wac "$out/about.html"

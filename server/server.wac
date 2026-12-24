@@ -59,7 +59,7 @@ import { Result, Vec, Map, hashString, stringEq } from "core";
 import { crypto.sha256 } from "wac";
 import { json.parse, json.JsonValue } from "wac";
 import { COUNTING, DONE, LOBBY, LOG_WIDTH, MAX_SEATS, Match, PLAYING, Seat, quoted } from "./match.wac";
-import { Ahead } from "../src/ahead.wac";
+import { Ahead, aheadAlone } from "../src/ahead.wac";
 import { JUDGE } from "../src/judgenet.wac";
 import { luckFrom, luckNumber } from "../src/luck.wac";
 import { SECRET_BYTES, secretOf } from "../src/race.wac";
@@ -1112,7 +1112,7 @@ async void merge(Sys sys, Config c, string from, string to, i64 now) {
 // saying `hello` takes a seat, while the room is still gathering, or takes one back, by the token the seat was given
 // or by the browser's account. A socket that asks to watch, or arrives after the start with no seat, only listens.
 //
-// What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"judge":…,"watch":0|1}`,
+// What a browser sends, a line of JSON each: `{"t":"hello","name":…,"token":…,"judge":…,"watch":0}` or `{"t":"hello","scores":1,"watch":1}`,
 // `{"t":"move","n":…,"choice":…,"piece":…}`, and while the room gathers `{"t":"join","name":…}` from one that only watched and
 // `{"t":"leave"}` from one with a seat. The room's host — its first seat whose player is connected — also sends
 // `{"t":"start"}`, `{"t":"luck","seat":…,"level":…}` (`src/luck.wac`), `{"t":"filter","percent":…}`, and
@@ -1324,12 +1324,13 @@ async void roomMessage(Sys sys, Config c, Room room, Conn me, u8[] payload) {
     if (me.greeted || me.stale) { return; }
     bool watch = (v.member("watch")?.number() ?? 0.0) != 0.0;
     // A page left open over an update would work out scores, and its own pieces under luck, by another network than
-    // this one. One to play on says why it was refused; one that watches shows only a room, so it is shown one that
-    // says it.
-    if ((v.member("judge")?.text() ?? "") != JUDGE) {
+    // this one, so one to play on names its network, and one to watch on says that it shows the scores it is told
+    // (`scores`). An old one to play on says why it was refused; one to watch on shows only a room, so it is shown one
+    // that says it.
+    if (watch ? v.member("scores") is null : (v.member("judge")?.text() ?? "") != JUDGE) {
       if (watch) {
         Match notice = Match.create(u8[]());
-        notice.join("nobody: this page is from before an update. Reload it.", "", "");
+        notice.join("a page from before an update. Reload it to watch.", "", "");
         Seat said = notice.seats.get(0);
         said.connected = 1;
         tell(me, notice.snapshot(now));
@@ -2064,7 +2065,7 @@ export async i32 main(Sys sys) {
                     Map.create(hashString, stringEq), Map.create(hashString, stringEq), Map.create(hashString, stringEq),
                     Map.create(hashString, stringEq), i64[].filled(1, 0 as i64), i64[].filled(1, 0 as i64), i32[].filled(1, 0),
                     Map.create(hashString, stringEq), Map.create(hashString, stringEq), trustProxy, Map.create(hashString, stringEq),
-                    watch, Map.create(hashString, stringEq), i32[].filled(1, 0), roomSeed, Ahead.create());
+                    watch, Map.create(hashString, stringEq), i32[].filled(1, 0), roomSeed, aheadAlone());
   auto made = await sys.files().mkdir(c.dataDir + "/players", true);
   if (made.isOk()) { made = await sys.files().mkdir(c.dataDir + "/deleted", true); }
   if (made.isOk()) { made = await sys.files().mkdir(c.dataDir + "/matches", true); }

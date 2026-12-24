@@ -9,8 +9,6 @@
 
 import { Page, Element, ElementEvent, Listen, Message, Origin, OriginSocket, Site } from "web";
 import { Result, Ticket, Vec } from "core";
-import { Ahead } from "../src/ahead.wac";
-import { JUDGE } from "../src/judgenet.wac";
 import { luckText } from "../src/luck.wac";
 import { COLOURS, RACE_COLOURS, ROWS, drawRace, ordinal, renderPreview, thousands } from "./draw.wac";
 import { parseNumber } from "../src/text.wac";
@@ -188,8 +186,7 @@ export async i32 main(Page page) {
   Result<Origin, string> origin = await Origin.of(page.sys);
 
   string code = codeOf(page.location());
-  Ahead ahead = Ahead.create();
-  RoomView room = RoomView.by(ahead);
+  RoomView room = RoomView.watching();
   OriginSocket[] sock = OriginSocket[]();
   Ticket<Message>[] next = Ticket<Message>[]();
   f64 retryAt = 0.0;
@@ -221,12 +218,12 @@ export async i32 main(Page page) {
       if (opened.isOk()) {
         sock = [opened.ok()!];
         next = [sock[0].next()];
-        room = RoomView.by(ahead);
+        room = RoomView.watching();
         tiles = Element[]();
         while (grid.kids.len() > 0) { grid.kidAt(0).remove(); }
         graphed = false;
         trouble = "";
-        sock[0].send("{\"t\":\"hello\",\"judge\":\"\{JUDGE}\",\"watch\":1}");
+        sock[0].send("{\"t\":\"hello\",\"scores\":1,\"watch\":1}");
       } else {
         retryAt = now + 2000.0;
         // A room that has never answered is most likely not one; one that has is most likely coming back.

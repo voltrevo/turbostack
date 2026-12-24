@@ -1,12 +1,12 @@
 import { Check } from "./check.wac";
 import { Board } from "../src/board.wac";
-import { Ahead } from "../src/ahead.wac";
+import { Ahead, aheadAlone } from "../src/ahead.wac";
 import { RaceSide } from "../web/airace.wac";
 import { recordedScore, recordedAiScore } from "../web/lines.wac";
 
 export string test_ai_match_counts_board_value() {
   Check t = Check.create();
-  Ahead z = Ahead.create();
+  Ahead z = aheadAlone();
   RaceSide human = RaceSide.empty();
   RaceSide ai = RaceSide.empty();
   Board b = Board.empty(130);
