@@ -1281,13 +1281,13 @@ static string STYLE = """
   @media (orientation: landscape) and (max-height: 520px) {
     .playing.local .hud, .playing.local .match { order: 4; }
   }
-  /* **A game outside a room**: the board gets the height, and what goes with it is beside it, or on a phone in one row
+  /* **A game outside a room** (sized by `svh`, so a browser's bars coming and going never resize the board): the board gets the height, and what goes with it is beside it, or on a phone in one row
      under it. Only a match's tug of war stays under the board on a wide screen. */
   @media (min-width: 760px) and (min-height: 521px) {
     .shell { --tabs: calc(57px + var(--bottom)); }
     .playing.local .layout {
       --under: 0px;
-      --bh: max(205px, min(100dvh - 79px - max(4px, env(safe-area-inset-top, 0px)) - var(--tabs) - var(--under), (100vw - 312px) * 1.6));
+      --bh: max(205px, min(100svh - 79px - max(4px, env(safe-area-inset-top, 0px)) - var(--tabs) - var(--under), (100vw - 312px) * 1.6));
       grid-template-columns: auto minmax(15rem, 24rem); grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 0 24px;
       padding: 8px 9px;
     }
@@ -1316,7 +1316,7 @@ static string STYLE = """
   }
   @media (max-width: 759px) and (orientation: portrait) {
     .playing.local .layout {
-      --bh: max(200px, min(100dvh - 188px - max(4px, env(safe-area-inset-top, 0px)) - var(--bottom), (100vw - 42px) * 1.6, 800px));
+      --bh: max(200px, min(100svh - 188px - max(4px, env(safe-area-inset-top, 0px)) - var(--bottom), (100vw - 42px) * 1.6, 800px));
       padding-block: 2px;
     }
     .playing.local .boardcol { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; gap: 7px 8px;
@@ -1346,8 +1346,8 @@ static string STYLE = """
   .shell.race .layout {
     position: fixed; inset: 0; z-index: 5; display: block; padding: 0; overflow: hidden; background: var(--bg);
     --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
-    --H: calc(100dvh - var(--st) - var(--sb));
-    --strip: clamp(108px, 17dvh, 210px);
+    --H: calc(100svh - var(--st) - var(--sb));
+    --strip: clamp(108px, 17svh, 210px);
     --tug: 42px;
     --bh: min(var(--H) - 24px - var(--strip) - var(--tug), (100vw - 40px) * 1.6);
     --bw: calc(var(--bh) * .625);
