@@ -141,14 +141,30 @@ export string test_ties_at_zero_go_by_full_score() {
   Match m = Match.create(secretOf(7));
   m.join("a", "", "a");
   m.join("b", "", "b");
+  m.join("c", "", "c");
   m.start(0 as i64);
   m.tick(COUNT_MS);
   auto a = m.seats.get(0);
   auto b = m.seats.get(1);
+  auto c = m.seats.get(2);
   a.credit = -200.0;
   a.over = true;
   b.credit = -100.0;
   b.scoredAt = 1000 as i64;
   t.ok(m.standing()[0] == 0 && m.placed == 0, "nothing is settled before then");
+  // Two still playing, both below zero: it goes on. Then one has a place, and the last plays on only while not below.
+  c.credit = -50.0;
+  m.tick(COUNT_MS + 2000 as i64);
+  t.ok(m.state == PLAYING, "two still playing");
+  m.award(2, 2000 as i64);
+  b.credit = 0.0;
+  m.tick(COUNT_MS + 3000 as i64);
+  t.ok(m.state == PLAYING, "the last one playing, at zero");
+  b.credit = 50.0;
+  m.tick(COUNT_MS + 4000 as i64);
+  t.ok(m.state == PLAYING, "and above it");
+  b.credit = -1.0;
+  m.tick(COUNT_MS + 5000 as i64);
+  t.ok(m.state == DONE && c.place == 1 && b.place == 2 && a.place == 3, "falling below zero ends it, by full score");
   return t.report();
 }

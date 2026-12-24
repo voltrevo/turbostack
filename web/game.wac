@@ -554,6 +554,59 @@ f64 lostPer(string row) {
   return pieces > 0.0 ? numberIn(row, "lost") / pieces : 0.0;
 }
 
+/**
+ * A seat's luck for the host to set, at the end of `row`: `say` is told each level as it is shown, and `ask` each one
+ * chosen. The slider's is chosen when it is let go, and the buttons go on past its ends. Returns what to call with the
+ * level the room has.
+ */
+fn<void(f64)> luckSetter(Element row, string name, f64 level, fn<void(f64)> say, fn<void(f64)> ask) {
+  f64 was = level;
+  Element set = row.append("span");
+  set.attr("class", "seatluck");
+  Element less = set.append("button");
+  less.text("−");
+  less.attr("aria-label", "Less luck for \{name}");
+  Element slide = set.append("input");
+  slide.attr("type", "range");
+  slide.attr("min", luckNumber(0.0 - LUCK_MOST));
+  slide.attr("max", luckNumber(LUCK_MOST));
+  slide.attr("step", luckNumber(LUCK_STEP));
+  slide.attr("aria-label", "\{name}'s luck");
+  Element shown = set.append("span");
+  Element more = set.append("button");
+  more.text("+");
+  more.attr("aria-label", "More luck for \{name}");
+  fn<void(f64)> show = (f64 to) => {
+    shown.text(luckText(to));
+    slide.attr("aria-valuetext", luckText(to) + ", " + luckKind(to));
+    say(to);
+  };
+  fn<void(f64)> settle = (f64 to) => {
+    was = to;
+    slide.prop("value", luckNumber(to));
+    show(to);
+  };
+  fn<void(f64)> choose = (f64 to) => {
+    if (to != luckFrom(to)) { return; }
+    settle(to);
+    ask(to);
+  };
+  settle(level);
+  less.on("click", Listen.none(), (ElementEvent e) => { choose(was - LUCK_STEP); });
+  more.on("click", Listen.none(), (ElementEvent e) => { choose(was + LUCK_STEP); });
+  // A finger that lands on the slider to scroll the screen has moved it by then: what was set comes back.
+  f64 held = level;
+  slide.on("pointerdown", Listen.none(), (ElementEvent e) => { held = was; });
+  slide.on("pointercancel", Listen.none(), (ElementEvent e) => { if (held != was) { choose(held); } else { settle(was); } });
+  slide.on("input", Listen.none(), (ElementEvent e) => {
+    f64 to = luckFrom(parseNumber(e.value));
+    // From past its end the slider can be dragged away and back with nothing changed, as far as it knows.
+    if (held > LUCK_MOST || held < 0.0 - LUCK_MOST) { choose(to); } else { show(to); }
+  });
+  slide.on("change", Listen.none(), (ElementEvent e) => { choose(luckFrom(parseNumber(e.value))); });
+  return (f64 to) => { if (to != was) { settle(to); } };
+}
+
 void reviewButton(Element parent, string game, string label, fn<void(string)> review) {
   Element button = parent.append("button");
   button.attr("class", "linklike");
@@ -840,14 +893,14 @@ static string STYLE = """
   .roomwho div b { color: var(--text); font-size: 1rem; }
   .roomwho div.away { opacity: .55; }
   .roomwho div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
-  .roomwho .seatluck { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 250px; justify-content: flex-end; color: var(--text); font-variant-numeric: tabular-nums; }
-  .roomwho .seatluck span { min-width: 3.6em; text-align: right; font-weight: 600; flex: none; }
-  .roomwho .seatluck input { flex: 1 1 auto; min-width: 90px; max-width: 220px; accent-color: var(--accent); }
+  .roomwho .seatluck { display: inline-flex; min-width: 0; align-items: center; gap: 6px; flex: 1 1 250px; justify-content: flex-end; color: var(--text); font-variant-numeric: tabular-nums; }
+  .roomwho .seatluck span { min-width: 3em; text-align: right; font-weight: 600; flex: none; }
+  .roomwho .seatluck input { flex: 1 1 auto; min-width: 60px; max-width: 220px; accent-color: var(--accent); }
+  .roomwho .seatluck button { flex: none; touch-action: manipulation; min-height: 30px; min-width: 30px; padding: 0; border-radius: 8px; font-weight: 700; }
   .roomsuggest { margin: 0 0 12px; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; }
   .roomsuggest.hidden { display: none; }
   .roomsuggest p { margin: 0 0 8px; font-size: .9rem; }
   .roomsuggest .introbuttons { flex-wrap: wrap; }
-  .roomwho .seatluck button { flex: none; min-height: 30px; min-width: 30px; padding: 0; border-radius: 8px; font-weight: 700; }
   .endcard button.linklike { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin-bottom: 8px; padding: 10px; border-radius: 12px;
                              border: 1px solid rgba(250, 243, 223, .45); color: #faf3df; text-align: center; text-decoration: none; font-weight: 700; }
   button.linklike { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
@@ -988,7 +1041,8 @@ static string STYLE = """
   .assist b, .assist small { display: block; }
   .assist .luck { display: block; }
   .assist .luck b { display: flex; justify-content: space-between; }
-  .assist .luck input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 6px 0 -8px;
+  .assist .luck div { display: flex; align-items: center; gap: 8px; margin: 6px 0 -8px; }
+  .assist .luck input { -webkit-appearance: none; appearance: none; display: block; flex: 1; min-width: 0; height: 44px; margin: 0;
     background: radial-gradient(circle, var(--muted) 5px, transparent 6px), linear-gradient(var(--rule), var(--rule)) center / 100% 6px no-repeat;
     border-radius: 8px; touch-action: pan-y; cursor: pointer; }
   .assist .luck input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); }
@@ -996,7 +1050,9 @@ static string STYLE = """
   .assist small { color: var(--muted); font-weight: 400; margin-top: 4px; }
   .assist .luck b { align-items: baseline; gap: 12px; }
   .assist .luck b small { display: inline; margin-right: 8px; line-height: 1; }
-  .assist .luck button { display: inline; width: auto; margin: -13px 0; padding: 10px 0; background: none; border: 0; box-shadow: none; color: var(--accent);
+  .assist .luck div button { flex: none; width: 44px; height: 40px; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--rule); border-radius: 12px;
+    font: inherit; font-size: 1.3rem; font-weight: 700; line-height: 1; text-align: center; touch-action: manipulation; }
+  .assist .luck small button { display: inline; width: auto; margin: -13px 0; padding: 10px 0; background: none; border: 0; box-shadow: none; color: var(--accent);
     font: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .assist.why p { margin: 12px 0 0; line-height: 1.5; }
   .assist button.undo:disabled { opacity: .45; cursor: default; }
@@ -1908,12 +1964,22 @@ export async i32 main(Page page) {
   Element luckWhy = luckNote.append("button");
   luckWhy.attr("type", "button");
   luckWhy.text("How luck works");
-  Element luckSlide = luckRow.append("input");
+  // The slider goes `LUCK_MOST` either way, and its buttons on past that, where it rests at its end.
+  Element luckSet = luckRow.append("div");
+  Element luckLess = luckSet.append("button");
+  luckLess.attr("type", "button");
+  luckLess.attr("aria-label", "Less luck");
+  luckLess.text("−");
+  Element luckSlide = luckSet.append("input");
   luckSlide.attr("type", "range");
   luckSlide.attr("min", luckNumber(0.0 - LUCK_MOST));
   luckSlide.attr("max", luckNumber(LUCK_MOST));
   luckSlide.attr("step", luckNumber(LUCK_STEP));
   luckSlide.attr("aria-label", "Luck");
+  Element luckMore = luckSet.append("button");
+  luckMore.attr("type", "button");
+  luckMore.attr("aria-label", "More luck");
+  luckMore.text("+");
   Element filterRow = helpCard.append("label");
   Element filterLabel = filterRow.append("span");
   filterLabel.append("b").text("Filter bad moves");
@@ -1940,7 +2006,7 @@ export async i32 main(Page page) {
   whyCard.append("h2").text("How luck works");
   string[] whyText = ["Every time a piece is dealt, the game works out how well each of the seven would suit your board. Luck tilts the odds towards the better ones, or the worse ones below zero. At 0, all seven are equally likely.",
                       "It never looks at how lucky you’ve been, so there’s no target: a kind game can still go badly.",
-                      "How much it adds up to: at +1, an average game is about as lucky as your luckiest 1 in 6. At +2, your luckiest 1 in 40. Below zero it’s the same for bad luck.",
+                      "How much it adds up to: at +1, an average game is about as lucky as your luckiest 1 in 6. At +2, your luckiest 1 in 40. Below zero it’s the same for bad luck. Past 2 the tilt keeps growing, until you nearly always get the best piece, or the worst.",
                       "Changes start from the next piece. The expected score assumes an even deal."];
   for (string line in whyText) { whyCard.append("p").text(line); }
   Element whyDone = whyCard.append("button");
@@ -2497,12 +2563,15 @@ export async i32 main(Page page) {
     luckMoved = true;
     helpChanged = true;
   });
-  luckSlide.on("input", Listen.none(), (ElementEvent e) => {
-    luck = luckFrom(parseNumber(e.value));
+  fn<void(f64)> setLuck = (f64 level) => {
+    luck = level;
     if (luck != 0.0) { easyOn = false; }
     luckMoved = true;
     helpChanged = true;
-  });
+  };
+  luckSlide.on("input", Listen.none(), (ElementEvent e) => { setLuck(luckFrom(parseNumber(e.value))); });
+  luckLess.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luck - LUCK_STEP) == luck - LUCK_STEP) { setLuck(luck - LUCK_STEP); } });
+  luckMore.on("click", Listen.none(), (ElementEvent e) => { if (luckFrom(luck + LUCK_STEP) == luck + LUCK_STEP) { setLuck(luck + LUCK_STEP); } });
   filterPick.on("input", Listen.none(), (ElementEvent e) => { filter = filterFrom(parseInt(e.value)); helpChanged = true; });
   undoButton.on("click", Listen.none(), (ElementEvent e) => { undoAsked = true; });
   app.on("keydown", Listen.none(), (ElementEvent e) => {
@@ -2848,8 +2917,11 @@ export async i32 main(Page page) {
   // or "later", which only puts the suggestion away until the next match), and the end card's button.
   string suggestAsked = "";
   bool suggestLater = false;
+  string suggestShown = "";
   i32 luckSeat = -1;
   f64 seatLuck = 0.0;
+  f64 luckSent = 0.0;
+  Vec<fn<void(f64)>> seatSet = Vec.create();
   i32 roomFilterTo = -1;
   roomFilterPick.on("input", Listen.none(), (ElementEvent e) => { roomFilterTo = filterFrom(parseInt(e.value)); });
   bool endAsked = false;
@@ -2905,6 +2977,7 @@ export async i32 main(Page page) {
         roomSock[0].send("{\"t\":\"luck\",\"seat\":\{luckSeat},\"level\":\{luckNumber(seatLuck)}}");
       }
       luckSeat = -1;
+      luckSent = page.now();
     }
     if (roomFilterTo >= 0) {
       if (roomOn && roomSock.len() > 0 && room.state == LOBBY && room.you == room.host) {
@@ -3698,7 +3771,8 @@ export async i32 main(Page page) {
       if (room.changed || rivalsChanged) {
         room.changed = false;
         rivalsChanged = false;
-        roomScreen = "";
+        // A room that is gathering says what changed in what its screen goes by.
+        if (room.state != LOBBY) { roomScreen = ""; }
         while (rivalsBox.kids.len() > 0) { rivalsBox.kidAt(0).remove(); }
         Vec<i32> others = Vec.create();
         for (i32 seat in room.ranked()) { if (seat != room.you) { others.push(seat); } }
@@ -3837,10 +3911,11 @@ export async i32 main(Page page) {
       // Between matches, as before the first, whoever is only watching can take a seat if there is one.
       bool canJoin = late && room.state == LOBBY && room.seats.len() < 8;
       string screen = introOpen ? "" : (lobby ? "lobby" : (late ? (canJoin ? "invited" : "late") : (inRoom && roomSeated && room.you >= 0 ? "" : (roomWanted ? "joining" : (roomCode.len() > 0 ? "invited" : "ask")))));
+      // The luck is not in what draws the screen again for whoever sets it: the button being pressed has to stay.
+      bool hosting = lobby && room.you == room.host;
       string roster = "";
-      for (i32 x = 0; x < room.seats.len(); x++) { roster += nameOf(room.seats.get(x)) + (room.seats.get(x).here ? "+" : "-") + luckNumber(room.seats.get(x).luck) + "\n"; }
-      for (f64 level in room.suggest) { roster += " " + luckNumber(level); }
-      roster += " host \{room.host} match \{room.game} \{suggestLater} filter \{room.filter}";
+      for (i32 x = 0; x < room.seats.len(); x++) { roster += nameOf(room.seats.get(x)) + (room.seats.get(x).here ? "+" : "-") + (hosting ? "" : luckNumber(room.seats.get(x).luck)) + "\n"; }
+      roster += " host \{room.host} match \{room.game} filter \{room.filter}";
       string screenKey = screen + " " + roomCode + " \{room.you} " + roster + roomTroubled;
       if (screenKey != roomScreen) {
         roomScreen = screenKey;
@@ -3850,14 +3925,6 @@ export async i32 main(Page page) {
         roomNameRow.attr("class", screen == "ask" || screen == "invited" ? "coderow" : "coderow hidden");
         roomCodeRow.attr("class", screen == "ask" ? "coderow" : "coderow hidden");
         roomWho.attr("class", lobby ? "roomwho" : "roomwho hidden");
-        bool hosting = lobby && room.you == room.host;
-        bool suggested = hosting && !suggestLater && room.suggest.len() > 0 && room.suggest.len() == room.seats.len();
-        roomSuggest.attr("class", suggested ? "roomsuggest" : "roomsuggest hidden");
-        if (suggested) {
-          string to = "";
-          for (i32 x = 0; x < room.seats.len(); x++) { to += (x > 0 ? " · " : "") + nameOf(room.seats.get(x)) + " " + luckText(room.suggest[x]); }
-          roomSuggestSaid.text("Going by everyone's pace here so far, this luck should make the next match closer: " + to + ".");
-        }
         roomFilter.attr("class", lobby && (hosting || room.filter > 0) ? "roomfilter" : "roomfilter hidden");
         roomFilterPick.attr("class", hosting ? "" : "hidden");
         roomFilterPick.prop("value", "\{room.filter}");
@@ -3893,6 +3960,7 @@ export async i32 main(Page page) {
           roomHead.text("Room \{roomCode}");
           i32 here = 0;
           bool lucky = false;
+          seatSet = Vec.create();
           for (i32 x = 0; x < room.seats.len(); x++) { if (room.seats.get(x).luck != 0.0) { lucky = true; } }
           while (roomWho.kids.len() > 0) { roomWho.kidAt(0).remove(); }
           for (i32 x = 0; x < room.seats.len(); x++) {
@@ -3910,46 +3978,11 @@ export async i32 main(Page page) {
             fn<void(f64)> say = (f64 level) => { kind.text(level == 0.0 ? "" : (hosting ? "" : " · luck " + luckText(level)) + " · " + luckKind(level)); };
             say(r.luck);
             if (hosting) {
-              // The slider says its level as it is dragged, and tells the room when it is let go.
               i32 seat = x;
-              f64 was = r.luck;
-              fn<void(f64)> ask = (f64 level) => {
-                if (level < 0.0 - LUCK_MOST || level > LUCK_MOST) { return; }
+              seatSet.push(luckSetter(row, nameOf(r), r.luck, say, (f64 level) => {
                 luckSeat = seat;
                 seatLuck = level;
-              };
-              Element set = row.append("span");
-              set.attr("class", "seatluck");
-              Element less = set.append("button");
-              less.text("−");
-              less.attr("aria-label", "Less luck for \{nameOf(r)}");
-              less.on("click", Listen.none(), (ElementEvent e) => { ask(was - LUCK_STEP); });
-              Element slide = set.append("input");
-              slide.attr("type", "range");
-              slide.attr("min", luckNumber(0.0 - LUCK_MOST));
-              slide.attr("max", luckNumber(LUCK_MOST));
-              slide.attr("step", luckNumber(LUCK_STEP));
-              slide.attr("aria-label", "\{nameOf(r)}'s luck");
-              slide.attr("aria-valuetext", luckText(was) + ", " + luckKind(was));
-              slide.prop("value", luckNumber(was));
-              Element shown = set.append("span");
-              shown.text(luckText(was));
-              fn<void(f64)> show = (f64 level) => {
-                shown.text(luckText(level));
-                slide.attr("aria-valuetext", luckText(level) + ", " + luckKind(level));
-                say(level);
-              };
-              slide.on("input", Listen.none(), (ElementEvent e) => { show(luckFrom(parseNumber(e.value))); });
-              slide.on("change", Listen.none(), (ElementEvent e) => { ask(luckFrom(parseNumber(e.value))); });
-              // A finger that lands on the slider to scroll the screen has moved it by then: what was set comes back.
-              slide.on("pointercancel", Listen.none(), (ElementEvent e) => {
-                slide.prop("value", luckNumber(was));
-                show(was);
-              });
-              Element more = set.append("button");
-              more.text("+");
-              more.attr("aria-label", "More luck for \{nameOf(r)}");
-              more.on("click", Listen.none(), (ElementEvent e) => { ask(was + LUCK_STEP); });
+              }));
             }
           }
           string hostName = room.host >= 0 && room.host < room.seats.len() ? nameOf(room.seats.get(room.host)) : "the host";
@@ -3965,6 +3998,20 @@ export async i32 main(Page page) {
           roomGo.text(here >= 2 ? "Start the match" : "Waiting for a second player");
           roomGo.attr("class", hosting ? (here >= 2 ? "primary" : "primary waiting") : "hidden");
         }
+      }
+      // The luck it suggests changes as the host sets luck, so it isn't in what draws the screen again either.
+      string suggest = "";
+      if (hosting && !suggestLater && room.suggest.len() == room.seats.len()) {
+        for (i32 x = 0; x < room.suggest.len(); x++) { suggest += (x > 0 ? " · " : "") + nameOf(room.seats.get(x)) + " " + luckText(room.suggest[x]); }
+      }
+      if (suggest != suggestShown) {
+        suggestShown = suggest;
+        roomSuggest.attr("class", suggest.len() > 0 ? "roomsuggest" : "roomsuggest hidden");
+        roomSuggestSaid.text("Going by everyone's pace here so far, this luck should make the next match closer: " + suggest + ".");
+      }
+      // What the room says goes, once it has had time to answer what was last asked.
+      if (hosting && luckSeat < 0 && page.now() - luckSent > 1500.0) {
+        for (i32 x = 0; x < seatSet.len() && x < room.seats.len(); x++) { seatSet.get(x)(room.seats.get(x).luck); }
       }
     } else if (roomScreen != "off") {
       roomScreen = "off";
