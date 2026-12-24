@@ -1,7 +1,7 @@
 import { Check } from "./check.wac";
 import { Board, PIECE_COUNT } from "../src/board.wac";
 import { Pieces } from "../src/game.wac";
-import { LUCK_MOST, LUCK_STEP, ODDS, betterOfTwo, chanceOf, dealBy, evenOdds, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckText, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
+import { LUCK_HALF, LUCK_MOST, ODDS, betterOfTwo, chanceOf, dealBy, evenOdds, luckDown, luckFrom, luckKind, luckNumber, luckOdds, luckSaid, luckShares, luckSlid, luckStep, luckText, luckUp, oddsOf, pieceWorths, pullOf } from "../src/luck.wac";
 import { Zen } from "../src/zen.wac";
 import { luckOf, wasLucky } from "../web/lines.wac";
 
@@ -46,7 +46,7 @@ export string test_deal() {
 
 export string test_said() {
   Check t = Check.create();
-  for (f64 l = 0.0 - LUCK_MOST; l <= LUCK_MOST; l += LUCK_STEP) {
+  for (f64 l = 0.0 - LUCK_MOST; l <= LUCK_MOST; l += LUCK_HALF) {
     t.ok(luckFrom(l) == l, "offered: " + luckText(l));
     t.ok(luckOf("{\"luck\":" + luckNumber(l) + ",\"nextLuck\":0}", "luck") == l, "back from a record: " + luckNumber(l));
   }
@@ -60,10 +60,18 @@ export string test_said() {
   t.ok(luckText(-12.5) == "−12.5" && luckKind(5.0) == "Very kind pieces" && luckKind(-1000.0) == "Very cruel pieces", "said past the slider");
   t.ok(luckText(-1.5) == "−1.5" && luckText(0.5) == "+0.5" && luckText(0.0) == "0" && luckText(2.0) == "+2", "shown");
   t.ok(luckSaid(0.0, 0.0) == "" && luckSaid(2.0, 2.0) == "luck +2" && luckSaid(-1.5, 0.0) == "luck −1.5 to 0", "in words");
-  t.ok(luckKind(0.0) == "Even deal" && luckKind(0.5) == "Slightly kind pieces" && luckKind(1.0) == "Kind pieces"
-       && luckKind(1.5) == "Kinder pieces" && luckKind(2.0) == "Very kind pieces", "kind");
-  t.ok(luckKind(-0.5) == "Slightly cruel pieces" && luckKind(-1.0) == "Cruel pieces" && luckKind(-1.5) == "Crueller pieces"
-       && luckKind(-2.0) == "Very cruel pieces", "cruel");
+  t.ok(luckKind(0.0) == "Even deal" && luckKind(1.0) == "Slightly kind pieces" && luckKind(2.0) == "Kind pieces"
+       && luckKind(3.0) == "Kinder pieces" && luckKind(4.0) == "Very kind pieces", "kind");
+  t.ok(luckKind(-1.0) == "Slightly cruel pieces" && luckKind(-2.0) == "Cruel pieces" && luckKind(-3.0) == "Crueller pieces"
+       && luckKind(-4.0) == "Very cruel pieces", "cruel");
+  // A half, from when there were those, has the word of the whole step next to it, away from 0.
+  t.ok(luckKind(0.5) == luckKind(1.0) && luckKind(1.5) == luckKind(2.0) && luckKind(-0.5) == luckKind(-1.0) && luckKind(-2.5) == luckKind(-3.0)
+       && luckKind(3.5) == luckKind(4.0), "a half's");
+  // The buttons go to whole steps, and from a half to the one next to it. A slider does too, but stays on a half it is on.
+  t.ok(luckUp(1.0) == 2.0 && luckUp(1.5) == 2.0 && luckUp(-1.5) == -1.0 && luckUp(-1.0) == 0.0 && luckUp(4.0) == 5.0, "up");
+  t.ok(luckDown(1.0) == 0.0 && luckDown(1.5) == 1.0 && luckDown(-1.5) == -2.0 && luckDown(0.0) == -1.0 && luckDown(-4.0) == -5.0, "down");
+  t.ok(luckStep(1.5) == 0.5 && luckStep(-2.0) == 1.0 && luckSlid(1.5, 1.5) == 1.5 && luckSlid(2.5, 1.5) == 3.0 && luckSlid(-0.5, 1.5) == -1.0
+       && luckSlid(-3.0, 1.0) == -3.0, "slid");
   // A record from before luck had none, rather than the −1 of a number that is missing.
   t.ok(luckOf("{\"move\":1}", "luck") == 0.0 && luckOf("{\"luck\":0.3}", "luck") == 0.0, "none said");
   t.ok(luckOf("{\"luck\":-2,\"nextLuck\":0.5}", "nextLuck") == 0.5, "the next one's");
@@ -92,7 +100,7 @@ export string test_board_odds() {
   f64[] worth = pieceWorths(well, future);
   for (i32 p = 1; p < PIECE_COUNT; p++) { t.ok(worth[0] > worth[p], "the I is worth the most"); }
   i32 before = 0;
-  for (f64 l = 0.0 - LUCK_MOST; l <= LUCK_MOST; l += LUCK_STEP) {
+  for (f64 l = 0.0 - LUCK_MOST; l <= LUCK_MOST; l += LUCK_HALF) {
     i32[] odds = luckOdds(well, l, future);
     t.ok(odds[0] > before, "more luck, more likely: \{odds[0]} at " + luckNumber(l));
     before = odds[0];
@@ -102,7 +110,7 @@ export string test_board_odds() {
   t.ok((pullOf(2.5) - 3.15).abs() < 1.0e-9 && (pullOf(-3.0) + 3.9).abs() < 1.0e-9, "pulls past the slider");
   i32 worst = 0;
   for (i32 p = 1; p < PIECE_COUNT; p++) { if (worth[p] < worth[worst]) { worst = p; } }
-  for (f64 l = 0.0 - LUCK_MOST; l >= -1000000.0; l = l * 2.0 - LUCK_STEP) {
+  for (f64 l = 0.0 - LUCK_MOST; l >= -1000000.0; l = l * 2.0 - LUCK_HALF) {
     if (luckFrom(l) != l) { l = l.floor(); }
     f64 cruel = luckShares(well, l, future)[worst];
     f64 kind = luckShares(well, 0.0 - l, future)[0];
