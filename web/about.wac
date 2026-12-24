@@ -239,7 +239,9 @@ Node aboutArticle() {
           as they like. It works as it does in a game alone, by tilting the odds of each piece on that player's own board, and
           the scores and the race are left plain. Every deal draws once for the whole room, so players with no luck all
           get the same pieces, and a player with luck gets the same piece as they do as often as their odds allow.
-          Everyone in the room sees each player's luck, and it stays for the next match until it is changed.</p>
+          Everyone in the room sees each player's luck, and it stays for the next match until it is changed.
+          Or whoever started the room can tick <em>Luck evens out</em>. Then, after each match, the winner's luck goes down
+          by 1 for each other player, and everyone else's goes up by 1.</p>
         <p>In a room the others see the name you give there, your board and your score as you play, and so does anyone
           with the room's link, who can watch without playing. You can play without an account, and then the server
           keeps nothing of the match for you. With one, the match joins <em>Your games</em>: the server keeps one

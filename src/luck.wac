@@ -14,16 +14,19 @@ import { math } from "core";
 import { Pieces } from "./game.wac";
 import { Board, PIECE_COUNT } from "./board.wac";
 
-/** Levels go by halves: a half is exact, as a number and in a record. A slider has those up to `LUCK_MOST` either way. */
-export static f64 LUCK_MOST = 2.0;
-export static f64 LUCK_STEP = 0.5;
+/** Levels are set in whole steps, up to `LUCK_MOST` either way on a slider. */
+export static f64 LUCK_MOST = 4.0;
+
+/** They once went by halves, and there are games and settings on those still, which keep them: a half is exact, as a number and in a record. */
+export static f64 LUCK_HALF = 0.5;
 
 /** As far as a level goes, so that its digits fit a number: further than anyone would press a button to. */
 static f64 LUCK_END = 1000000.0;
 
 static f64 LUCK_POINTS = 3700.0;
 
-/** How hard each level a slider has pulls, from the lowest to the highest. */
+/** How hard each half step pulls as far as `FITTED` either way, from the lowest to the highest. */
+static f64 FITTED = 2.0;
 static f64[] PULLS = [-2.3, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.65, 2.4];
 
 /** What each half step past those adds, about as much as the last one before it. */
@@ -35,9 +38,22 @@ export static i32 ODDS = 65536;
 
 /** `level` if it is one there is, and otherwise none. */
 export f64 luckFrom(f64 level) {
-  f64 steps = level / LUCK_STEP;
+  f64 steps = level / LUCK_HALF;
   return level >= 0.0 - LUCK_END && level <= LUCK_END && steps == steps.floor() ? level : 0.0;
 }
+
+/** The next whole level up from `level`, or down: from a half, the one next to it. */
+export f64 luckUp(f64 level) { return level.floor() + 1.0; }
+export f64 luckDown(f64 level) { return 0.0 - luckUp(0.0 - level); }
+
+/** `level` on the nearest whole step, a half going away from 0. */
+f64 wholeLuck(f64 level) { return level < 0.0 ? 0.0 - (0.5 - level).floor() : (level + 0.5).floor(); }
+
+/** The steps a slider set to `level` has: whole ones, or halves while it is on one, to show it where it is. */
+export f64 luckStep(f64 level) { return level == level.floor() ? 1.0 : LUCK_HALF; }
+
+/** The level a slider was put at, when it was at `was`: a whole one, unless it has not moved off a half. */
+export f64 luckSlid(f64 at, f64 was) { return at == was ? was : wholeLuck(luckFrom(at)); }
 
 /** A level above 0 in digits: `1`, `1.5`. */
 string digits(f64 level) {
@@ -53,14 +69,15 @@ export string luckText(f64 level) {
   return level > 0.0 ? "+" + digits(level) : (level < 0.0 ? "−" + digits(0.0 - level) : "0");
 }
 
-/** What a level's pieces are like, in words, each half step further from an even deal than the last, as far as the slider goes. */
+/** What a level's pieces are like, in words, one for each whole step as far as the slider goes; a half has its nearest one's. */
 export string luckKind(f64 level) {
-  f64 far = level < 0.0 ? 0.0 - level : level;
+  f64 whole = wholeLuck(level);
+  f64 far = whole.abs();
   if (far == 0.0) { return "Even deal"; }
   bool kind = level > 0.0;
-  if (far < 0.75) { return kind ? "Slightly kind pieces" : "Slightly cruel pieces"; }
-  if (far < 1.25) { return kind ? "Kind pieces" : "Cruel pieces"; }
-  if (far < 1.75) { return kind ? "Kinder pieces" : "Crueller pieces"; }
+  if (far == 1.0) { return kind ? "Slightly kind pieces" : "Slightly cruel pieces"; }
+  if (far == 2.0) { return kind ? "Kind pieces" : "Cruel pieces"; }
+  if (far == 3.0) { return kind ? "Kinder pieces" : "Crueller pieces"; }
   return kind ? "Very kind pieces" : "Very cruel pieces";
 }
 
@@ -101,9 +118,9 @@ export f64[] pieceWorths(Board b, fn<f64[](Board[])> future) {
 
 /** How hard `level` pulls. */
 export f64 pullOf(f64 level) {
-  if (level > LUCK_MOST) { return PULLS[PULLS.len() - 1] + (level - LUCK_MOST) / LUCK_STEP * PAST_KIND; }
-  if (level < 0.0 - LUCK_MOST) { return PULLS[0] + (level + LUCK_MOST) / LUCK_STEP * PAST_CRUEL; }
-  return PULLS[((level + LUCK_MOST) / LUCK_STEP).round() as~ i32];
+  if (level > FITTED) { return PULLS[PULLS.len() - 1] + (level - FITTED) / LUCK_HALF * PAST_KIND; }
+  if (level < 0.0 - FITTED) { return PULLS[0] + (level + FITTED) / LUCK_HALF * PAST_CRUEL; }
+  return PULLS[((level + FITTED) / LUCK_HALF).round() as~ i32];
 }
 
 /** Each piece's share of the deal at `level` when `worths` is what each could make of the board: together they are 1. */

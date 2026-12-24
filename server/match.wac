@@ -126,30 +126,64 @@ export struct Match {
   i32 games;
   /** The percentage of bad moves every player here has filtered out; 0 for none. */
   i32 filter;
+  /** Whether everyone's luck moves after each match, against whoever won it (`evened`). */
+  bool evens;
   /** What scores are worked out by, once there is a match: set before then by a server that shares one among its rooms. */
   Ahead? ahead;
 
   Match create(u8[] secret) {
-    return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(), 0, 0, null);
+    return Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(), 0, 0, false, null);
   }
 
   /**
-   * The room's next match, once this one is done: the same filter, and the same seats with their luck, on new boards and
-   * new pieces, gathering again. `null` while a match is still to finish.
+   * The room's next match, once this one is done: the same filter, and the same seats with their luck, moved by this
+   * match if the room has that on, on new boards and new pieces, gathering again. `null` while a match is still to finish.
    */
   Match? again(this, u8[] secret) {
     if (this.state != DONE) { return null; }
     Match next = Match(secret, Vec.create(), LOBBY, 0 as i64, 0 as i64, -1, 0 as i64, 0, Vec.create(),
-                       this.games, this.filter, this.ahead);
+                       this.games, this.filter, this.evens, this.ahead);
+    f64[] luck = this.evened();
     for (i32 i = 0; i < this.seats.len(); i++) {
       Seat s = this.seats.get(i);
-      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, s.luck, -1, 0.0, Vec.create()));
+      next.seats.push(Seat(s.name, s.account, s.token, Board.empty(130), false, 0, 0 as i64, 0 as i64, Vec.create(), s.connected, luck[i], -1, 0.0, Vec.create()));
     }
     return next;
   }
 
   /**
-   * The seat that speaks for the room — starts its matches and sets everyone's luck and its filter: the first whose player is
+   * Everyone's luck after this match, if the room has it even out: the winner's goes down by the number of others, and
+   * each of theirs up by 1, so that together it stays the same. Players placed at once with nothing between them but
+   * their seats have tied: each winner goes down by the number who didn't win, and those up by the number of winners.
+   * A player who has lost their connection still has a seat, and counts.
+   */
+  f64[] evened(this) {
+    i32 n = this.seats.len();
+    f64[] luck = f64[].filled(n, 0.0);
+    Seat? first = null;
+    for (i32 i = 0; i < n; i++) {
+      Seat s = this.seats.get(i);
+      luck[i] = s.luck;
+      if (s.place == 1) { first = s; }
+    }
+    if (!this.evens || first is null) { return luck; }
+    bool[] won = bool[].filled(n, false);
+    i32 winners = 0;
+    for (i32 i = 0; i < n; i++) {
+      Seat s = this.seats.get(i);
+      won[i] = s.placedAt == first!.placedAt && s.scoredAt == first!.scoredAt && s.counted() == first!.counted() && s.shown() == first!.shown();
+      if (won[i]) { winners++; }
+    }
+    for (i32 i = 0; i < n; i++) {
+      f64 to = luck[i] + (won[i] ? 0.0 - ((n - winners) as f64) : (winners as f64));
+      // As far as luck goes, it stays there.
+      if (luckFrom(to) == to) { luck[i] = to; }
+    }
+    return luck;
+  }
+
+  /**
+   * The seat that speaks for the room — starts its matches and sets everyone's luck, whether it evens out, and its filter: the first whose player is
    * connected, so a room is never left waiting on someone who has gone.
    */
   i32 host(this) {
@@ -169,6 +203,13 @@ export struct Match {
   bool filtered(this, i32 percent) {
     if (this.state != LOBBY || percent != filterFrom(percent)) { return false; }
     this.filter = percent;
+    return true;
+  }
+
+  /** Whether luck is to even out in the room, set while it is gathering. */
+  bool evening(this, bool on) {
+    if (this.state != LOBBY) { return false; }
+    this.evens = on;
     return true;
   }
 
@@ -420,7 +461,7 @@ export struct Match {
 
   /**
    * The whole room as one line, for someone arriving or coming back: its state, the match's clock, who holds a lead,
-   * how many matches the room has finished, its filter, and every seat with its luck and its moves so far, each as piece,
+   * how many matches the room has finished, its filter, whether its luck evens out, and every seat with its luck and its moves so far, each as piece,
    * grid, row,
    * column and time, from which its board is replayed, and the score after each.
    */
@@ -441,7 +482,7 @@ export struct Match {
     }
     i64 until = this.state == COUNTING && this.startAt > now ? this.startAt - now : 0 as i64;
     return "{\"t\":\"room\",\"state\":\{this.state},\"in\":\{until},\"ms\":\{this.state >= PLAYING ? this.ms(this.state == DONE ? this.endAt : now) : 0 as i64}"
-         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"filter\":\{this.filter},\"seats\":[" + seats + "]}";
+         + ",\"leader\":\{this.leader},\"since\":\{this.leadSince},\"game\":\{this.games},\"host\":\{this.host()},\"filter\":\{this.filter},\"evens\":\{this.evens},\"seats\":[" + seats + "]}";
   }
 
   /** Who is in the room and whether they are connected, for when only that has changed. */
