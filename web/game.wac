@@ -999,7 +999,7 @@ static string STYLE = """
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 84px; }
   button.on { color: var(--accent); border-color: var(--accent); }
   @media (pointer: coarse) { .help { display: none; } .saverow .help { display: block; } }
-  /* Rally: put the current piece and scores in the same visual column as the target. */
+  /* Rally: put the scores in the same visual column as the target. */
   .boardcol { display: flex; flex-direction: column; align-items: center; width: min(100%, 360px); min-width: 0; gap: 10px; }
   .boardwrap, .rboard > canvas { border-radius: 9px; box-shadow: 0 0 0 5px #3d4546, 0 0 0 7px #fff9e9; margin: 8px 0; }
   .hud, .match, .card, .choices button, .settings { background: var(--card); border: 1px solid var(--rule);
@@ -1007,9 +1007,7 @@ static string STYLE = """
   .hud, .match { width: 100%; min-height: 68px; padding: 8px 14px; }
   .hud { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
   .hud dd { font: 700 30px/1 RallyDisplay, sans-serif; min-height: 30px; }
-  .hud canvas { width: 56px; height: 28px; border-radius: 0; }
   .vs .hud, .hud:has(.timer:not(.hidden)) > div:nth-child(2) { display: none; }
-  .hud .current { order: 1; }
   .timer .lives { display: flex; gap: 3px; min-height: 30px; align-items: center; }
   .timer .lives span { color: var(--accent); font: bold 20px/1 sans-serif; }
   .timer .lives span::before { content: "♥"; }
@@ -1287,6 +1285,60 @@ static string STYLE = """
   @media (orientation: landscape) and (max-height: 520px) {
     .playing.local .hud, .playing.local .match { order: 4; }
   }
+  /* **A game outside a room** (sized by `svh`, so a browser's bars coming and going never resize the board): the board gets the height, and what goes with it is beside it, or on a phone in one row
+     under it. Only a match's tug of war stays under the board on a wide screen. */
+  @media (min-width: 760px) and (min-height: 521px) {
+    .shell { --tabs: calc(57px + var(--bottom)); }
+    .playing.local .layout {
+      --under: 0px;
+      --bh: max(205px, min(100svh - 79px - max(4px, env(safe-area-inset-top, 0px)) - var(--tabs) - var(--under), (100vw - 312px) * 1.6));
+      grid-template-columns: auto minmax(15rem, 24rem); grid-template-rows: auto auto auto auto minmax(0, 1fr); gap: 0 24px;
+      padding: 8px 9px;
+    }
+    .playing.local .layout:has(.vs) { --under: 74px; }
+    .playing.local .boardcol { display: contents; }
+    .playing.local .boardcol > *, .playing.local .panel { grid-column: 2; order: 0; }
+    .playing.local .boardwrap { grid-column: 1; grid-row: 1 / 6; align-self: start; margin: 7px 0; }
+    .playing.local .boardwrap canvas.board { height: var(--bh); }
+    .playing.local .match { grid-column: 1; grid-row: 1 / 6; align-self: start; margin-top: calc(var(--bh) + 19px); }
+    .playing.local .hud { grid-row: 1; margin-bottom: 12px; }
+    .playing.local .actions { grid-row: 2; width: 100%; margin: 0 0 12px; }
+    .playing.local .piece, .playing.local .quick { grid-row: 3; margin-bottom: 8px; }
+    .playing.local .boardcol .help { grid-row: 4; max-width: none; margin-bottom: 12px; }
+    .playing.local .panel { grid-row: 5; max-width: none; padding: 0 0 6px; }
+    /* The score and lines are right above. */
+    .playing.local .boardcol:not(.vs) ~ .panel .thisgame dl > div:first-child,
+    .playing.local .boardcol:not(.vs):not(:has(.timer:not(.hidden))) ~ .panel .thisgame dl > div:nth-child(2) { display: none; }
+  }
+  /* Room for the tabs in the bar, which leaves the board their height too. */
+  @media (min-width: 1000px) and (min-height: 521px) {
+    main.shell { position: relative; max-width: max(72rem, (100dvh - 83px) * .625 + 30rem); }
+    .shell:not(.race) { --tabs: 0px; }
+    .playing:not(.local, .race) .boardwrap canvas.board { height: clamp(240px, 100dvh - 230px, 552px); }
+    .shell:not(.race) .tabs { position: absolute; top: max(4px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+                              width: 20rem; padding: 0; border: none; }
+  }
+  @media (max-width: 759px) and (orientation: portrait) {
+    .playing.local .layout {
+      --bh: max(200px, min(100svh - 188px - max(4px, env(safe-area-inset-top, 0px)) - var(--bottom), (100vw - 42px) * 1.6, 800px));
+      padding-block: 2px;
+    }
+    .playing.local .boardcol { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; gap: 7px 8px;
+                               align-content: safe center; justify-items: center; }
+    .playing.local .boardwrap { grid-area: 1 / 1 / 2 / -1; height: var(--bh); min-height: 0; margin: 8px 0; }
+    .playing.local .hud, .playing.local .match { grid-area: 2 / 1; min-height: 54px; padding: 2px 14px; }
+    .playing.local .actions { grid-area: 2 / 2; width: auto; gap: 8px; margin: 0; }
+    .playing.local .actions .placecue, .playing.local .actions .word { display: none; }
+    .playing.local .actions .icon { display: block; margin: 0 auto; }
+    .playing.local .actions button { min-width: 54px; min-height: 50px; }
+    .playing.local .boardcol .luckcard { grid-area: 3 / 1 / 4 / -1; }
+    /* What there is to say, on the board's red zone, so that a line coming and going never resizes the board. */
+    .playing.local .piece, .playing.local .quick { grid-area: 1 / 1 / 2 / -1; align-self: start; z-index: 2; pointer-events: none;
+      min-height: 0; margin-top: 12px; padding: 1px 12px; border-radius: 999px; background: var(--card); font-size: 13px; }
+    .playing.local .quick:empty { display: none; }
+    /* The end card says it too: still there to be read out. */
+    .playing.local .boardwrap.ended ~ .quick { clip-path: inset(50%); }
+  }
   /* **A room's match, played**: the board as big as the screen lets it be and nothing over it. What the race is for
      now is said in the board's red zone; the others' boards are a strip under it, or beside it on a wide screen. One
      medal, for the place being raced for, sits on the corner of whoever leads for it and moves when that changes;
@@ -1300,18 +1352,27 @@ static string STYLE = """
   .shell.race .layout {
     position: fixed; inset: 0; z-index: 5; display: block; padding: 0; overflow: hidden; background: var(--bg);
     --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
-    --H: calc(100dvh - var(--st) - var(--sb));
-    --strip: clamp(120px, 17dvh, 210px);
-    --bh: min(var(--H) - 24px - var(--strip), (100vw - 40px) * 1.6);
+    --H: calc(100svh - var(--st) - var(--sb));
+    --strip: clamp(108px, 17svh, 210px);
+    --tug: 42px;
+    --bh: min(var(--H) - 24px - var(--strip) - var(--tug), (100vw - 40px) * 1.6);
     --bw: calc(var(--bh) * .625);
     --bx: calc((100vw - var(--bw)) / 2);
     --by: calc(8px + var(--st));
     --gap: 8px; --lab: 0px;
-    --x0: 18px; --y0: calc(var(--by) + var(--bh) + 16px);
-    --tw: min((var(--H) - var(--bh) - 48px) / 1.6, (100vw - 96px - (var(--n) - 1) * 8px) / var(--n));
+    --x0: 18px; --y0: calc(var(--by) + var(--bh) + var(--tug) + 16px);
+    --tw: min((var(--H) - var(--bh) - var(--tug) - 48px) / 1.6, (100vw - 96px - (var(--n) - 1) * 8px) / var(--n));
   }
   .shell.race .boardwrap { position: absolute; left: var(--bx); top: var(--by); margin: 0; }
   .shell.race .boardwrap canvas.board { height: var(--bh); min-height: 0; }
+  /* The tug of war, right under the board: your lead or theirs, and the scores. */
+  .shell.race:not(.watching) .match:not(.hidden) { display: block; position: absolute; left: var(--bx); width: var(--bw);
+    top: calc(var(--by) + var(--bh) + 11px); min-height: 0; padding: 0 2px; background: none; border: none; box-shadow: none; }
+  .race .match .scores { display: grid; grid-template: 16px 20px / 1fr 1fr; gap: 0; }
+  .race .match .leadbar { grid-area: 1 / 1 / 2 / -1; }
+  .race .match .scores > span { font-size: 17px; }
+  .race .match .say { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .race:not(.watching) .zonebar, .race:not(.watching) .raceline .bar { display: none; }
   .race .zoneline { display: flex; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 6.25%; align-items: center;
                     justify-content: flex-end; padding: 0 10px; font-weight: 700; font-size: clamp(11px, 3.2vw, 14px); color: #f6ddd6;
                     white-space: nowrap; overflow: hidden; pointer-events: none; }
@@ -1374,7 +1435,7 @@ static string STYLE = """
   /* A screen wider than a board and its strip: the board the screen's height, the others in rows beside it. */
   @media (min-aspect-ratio: 9/10) {
     .shell.race .layout {
-      --bh: calc(var(--H) - 16px);
+      --bh: calc(var(--H) - 16px - var(--tug));
       --pw: min(100vw - var(--bw) - 56px, max(420px, var(--bh) * 1.1));
       --bx: max(16px, (100vw - var(--bw) - 24px - var(--pw)) / 2);
       --px: calc(var(--bx) + var(--bw) + 24px);
@@ -1716,15 +1777,13 @@ export async i32 main(Page page) {
   hud.attr("class", "hud");
   Element hudScore = stat(hud, "Score");
   Element hudLines = stat(hud, "Lines");
-  Element preview = hud.append("div");
-  preview.attr("class", "current");
-  preview.append("dt").text("Piece");
-  Element current = preview.append("dd").append("canvas");
-  i32 badgePiece = -2;
   Element boardWrap = boardCol.append("div");
   boardWrap.attr("class", "boardwrap");
   Element canvas = boardWrap.append("canvas");
   canvas.attr("class", "board");
+  // The board is a picture, so the piece on it is said in words to whoever can't see it.
+  canvas.attr("role", "img");
+  i32 pieceSaid = -2;
   Element timeFrame = boardWrap.insert("div", canvas);
   timeFrame.attr("class", "timeframe hidden");
   Element bankFrame = boardWrap.insert("div", timeFrame);
@@ -1897,7 +1956,7 @@ export async i32 main(Page page) {
   legend.text("Filled: your move · outlined: the model's");
 
   Element gameCard = panel.append("section");
-  gameCard.attr("class", "card");
+  gameCard.attr("class", "card thisgame");
   gameCard.append("h2").text("This game");
   Element stats = gameCard.append("dl");
   Element scoreDd = stat(stats, "Score");
@@ -4876,13 +4935,9 @@ export async i32 main(Page page) {
       hudScore.text(thousands(myScore));
       hudLines.text("\{board.linesCleared}/130");
       i32 visiblePiece = paused || over ? -1 : piece;
-      if (visiblePiece != badgePiece) {
-        badgePiece = visiblePiece;
-        preview.attr("class", badgePiece < 0 ? "current hidden" : "current");
-        if (badgePiece >= 0) {
-          current.attr("aria-label", pieceName(badgePiece));
-          current.pixels(64, 32, badge(badgePiece));
-        }
+      if (visiblePiece != pieceSaid) {
+        pieceSaid = visiblePiece;
+        canvas.attr("aria-label", pieceSaid < 0 ? "Board" : "Board, " + pieceName(pieceSaid) + " piece to place");
       }
       scoreDd.text(thousands(myScore));
       linesDd.text(aiLevel >= 0 || roomOn ? "\{board.linesCleared}" : "\{board.linesCleared}/130");
